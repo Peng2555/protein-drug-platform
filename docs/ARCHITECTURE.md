@@ -77,21 +77,11 @@ PostgreSQL 保存用户、任务和结果元数据；Redis 同时做 Celery brok
 
 抗体项目不产生自己的计算任务，用 `antibody_project_job_links` 指向已有 `jobs`。
 
-## 生产与 legacy 入口
-
-生产入口：
+## 生产入口
 
 - API：`app/main.py`（`app.main:app`），默认端口 `8765`。
 - 启停：`scripts/start_platform.sh`、`scripts/status_platform.sh`、`scripts/stop_platform.sh`。启动时做数据库迁移，并拉起 GPU Worker；远程折叠和 CPU Worker 按配置启动。
-- 前端：存在 `frontend/dist/` 时挂到 `/`。未知路径回退 `index.html`，但 `/api/` 仍返回 404。
-
-Legacy 只用于兼容和排障：
-
-- `app/legacy/server.py`：无 PostgreSQL / Celery 的单机折叠原型。
-- `scripts/start_server.sh`：只启动上述原型。
-- `web/`：旧静态页，挂在 `/legacy-app`。Vue 里的 `/legacy` 用 iframe 打开它。
-
-`frontend/dist/` 由 `frontend/src/` 构建，不进 git。目录不存在时，API 会回退挂载 `web/`（若存在）。回退不表示 `web/` 是生产前端。
+- 前端：存在 `frontend/dist/` 时挂到 `/`。未知路径回退 `index.html`，但 `/api/` 仍返回 404。`frontend/dist/` 由 `frontend/src/` 构建，不进 git。
 
 ## 输出目录
 

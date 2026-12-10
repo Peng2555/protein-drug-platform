@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 昇腾单任务折叠（与 her2_vhh 分片脚本分开，不写死 HER2 路径）。
+# 昇腾单任务折叠。
 # 在 npu-3 上执行：一张卡、一个 yaml。
 # 用法：
 #   run_one.sh --job-id JOB [--device 0-7|auto]

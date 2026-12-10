@@ -14,15 +14,13 @@
 | `frontend/public/` | ✅ | 静态公共资源（logo、favicon） |
 | `frontend/dist/` | ❌ | `npm run build` 产物，部署前本地构建 |
 | `frontend/node_modules/` | ❌ | `npm ci` 安装 |
-| `web/` | ✅ | 旧版静态页（挂载在 `/legacy-app`） |
 | `docs/` | ✅ | 模块集成与仓库说明 |
 | `inputs/` | ✅ | 示例 FASTA 等小输入 |
 | `external/ras-tricomplex-docking/` | 🔗 子模块 | RAS 三元复合物对接外部流程，见下文 |
 | `external/TNP/` | 本地依赖 | TNP 上游代码的本地对照副本，当前不是正式子模块 |
 | `run/` | ❌ | 所有任务运行结果与日志的实际目录 |
 | `outputs/` 等 `*_outputs/`、`logs/` | ❌ | 指向 `run/` 的兼容链接，不是第二份产物 |
-| `HER2_domain_binding*.csv` | 分析产物 | HER2 domain binding 汇总结果，不是源码或固定输入 |
-| `data/` | ❌ | 本地 SQLite 或运行时数据 |
+| `data/` | ❌ | 本地运行时数据 |
 
 ## 提交信息
 
@@ -58,7 +56,6 @@ git clone --recurse-submodules https://github.com/Peng2555/protein-drug-platform
 
 - **密钥**：`.env`、任何含密码/Token 的文件（只提交 `.env.example`）
 - **任务产物**：`run/`，以及根目录兼容路径 `outputs/`、`md_outputs/`、`docking_outputs/`、`maturation_outputs/`、`developability_outputs/`、`hydro_redesign_outputs/`、`cic_profile_outputs/`、`tnp_profile_outputs/`
-- **分析汇总**：根目录 `HER2_domain_binding.csv`、`HER2_domain_binding_iptm_max.csv` 等可重新生成的分析产物
 - **结构/轨迹**：`*.cif`、`*.pdb`、`*.npz`、`*.gro`、`*.xtc` 等
 - **模型权重**：`*.ckpt`、`*.pt`、`weights/`
 - **前端构建**：`frontend/dist/`、`frontend/node_modules/`
@@ -100,7 +97,7 @@ bash scripts/stop_platform.sh && bash scripts/start_platform.sh
 
 `start_platform.sh` 在检测到 `dist/` 缺失时会提示运行上述构建脚本。
 
-`frontend/dist/` 是 Vue 生产构建产物，可以从 `frontend/src/`、`package.json` 和锁文件重建；`web/` 是 legacy 静态页面，只保留兼容访问。
+`frontend/dist/` 是 Vue 生产构建产物，可以从 `frontend/src/`、`package.json` 和锁文件重建。
 
 ## 运行目录
 
@@ -128,7 +125,4 @@ git diff --cached --name-only | rg -i '\.(cif|pdb|npz|log|env|ckpt)$|outputs/|di
 - 机器专属 `scripts/docker_rootless.env`（改为 `.example` 模板）
 - 未使用的 Vite 默认图标 `vite.svg` / `vue.svg` / `hero.png`
 - 旧版 3Dmol vendor（已迁移 Mol*）
-
-## 旧版页面
-
-`web/` 仍保留供 `/legacy-app` 访问；新功能优先在 `frontend/` 开发。两者 logo 路径不同，暂保留双份 `biocytogen-logo.png`。
+- 旧版单机原型（`app/legacy/`、`web/`、`scripts/start_server.sh`）与一次性历史维护脚本

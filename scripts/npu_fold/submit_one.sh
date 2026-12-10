@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # 在网站这台机器上调用：把一个 yaml 送到 npu-3，远程跑 run_one.sh，再把结果拷回来。
-# 与 /data01/pengpai/her2_vhh 完全分开。
 # 用法：
 #   bash scripts/npu_fold/submit_one.sh --job-id ID --yaml /path/to.yaml [--device auto|0-7] [--local-out DIR]
 #   DRY_RUN=1 bash scripts/npu_fold/submit_one.sh ...   只测传文件和远程脚本，不跑折叠
