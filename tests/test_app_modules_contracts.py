@@ -96,7 +96,7 @@ THIRD_ROUTER_SERVICE_EXPORTS = {
     },
 }
 
-OPENAPI_SHA256 = "bc8bb68a9a4e491feeee04d0cc12228e985f8c24e508eef5335cbf3195b06b1f"
+OPENAPI_SHA256 = "dc51f646fa38b18ced50b5f898bd3e7f681a0b93a8c700bd35654efe63fc9f0a"
 
 
 def test_first_module_group_has_exact_vertical_layout():
@@ -302,5 +302,5 @@ def test_openapi_contract_is_stable_after_third_module_move():
         separators=(",", ":"),
         sort_keys=True,
     )
-    assert len(schema["paths"]) == 145
+    assert len(schema["paths"]) == 146
     assert hashlib.sha256(payload.encode()).hexdigest() == OPENAPI_SHA256

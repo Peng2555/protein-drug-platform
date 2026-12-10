@@ -9,8 +9,24 @@ export async function fetchJobs(limit = 50, singlesOnly = true) {
   return data
 }
 
+export interface JobQueuePosition {
+  job_id: string
+  status: string
+  pool: string
+  lane: 'fast' | 'batch'
+  queue: string
+  position: number | null
+  ahead: number
+  ahead_fast: number
+  running_in_pool: number
+}
+
 export async function fetchJob(id: string) {
   return apiJson<Job>(`/api/jobs/${id}`)
+}
+
+export async function fetchJobQueuePosition(id: string) {
+  return apiJson<JobQueuePosition>(`/api/jobs/${id}/queue-position`)
 }
 
 export async function createJob(body: {

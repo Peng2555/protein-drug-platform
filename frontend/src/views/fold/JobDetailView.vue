@@ -1,13 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { deleteJob, downloadAllStructures, downloadStructure, fetchJob } from '@/api/jobs'
+import {
+  deleteJob,
+  downloadAllStructures,
+  downloadStructure,
+  fetchJob,
+  fetchJobQueuePosition,
+  type JobQueuePosition,
+} from '@/api/jobs'
 import { fetchJobSequences } from '@/api/sequences'
 import ComplexViewer from '@/components/fold/ComplexViewer.vue'
 import FoldHeader from '@/components/fold/FoldHeader.vue'
 import QualityMetricCards from '@/components/fold/QualityMetricCards.vue'
 import InterfacePanel from '@/components/structure/InterfacePanel.vue'
+import { usePolling } from '@/composables/usePolling'
 import { useSelectionStore } from '@/composables/useSelection'
 import { useAuthStore } from '@/stores/auth'
 import { useFoldTasksStore } from '@/stores/foldTasks'
@@ -25,6 +33,7 @@ const selectionStore = useSelectionStore()
 
 const loading = ref(true)
 const job = ref<Job | null>(null)
+const queuePos = ref<JobQueuePosition | null>(null)
 const sequences = ref<ChainSequence[]>([])
 const cifText = ref<string | null>(null)
 const selectedModel = ref<number | null>(null)
@@ -237,11 +246,22 @@ async function loadDetail(silent = false) {
       selectedModel.value = null
     }
     selectionStore.clearSequenceResidueSelection()
-    try {
-      const seqData = await fetchJobSequences(jobId.value)
-      sequences.value = seqData.chains
-    } catch {
-      sequences.value = []
+    if (!silent || sequences.value.length === 0) {
+      try {
+        const seqData = await fetchJobSequences(jobId.value)
+        sequences.value = seqData.chains
+      } catch {
+        sequences.value = []
+      }
+    }
+    if (job.value.status === 'queued') {
+      try {
+        queuePos.value = await fetchJobQueuePosition(jobId.value)
+      } catch {
+        queuePos.value = null
+      }
+    } else {
+      queuePos.value = null
     }
   } catch (e) {
     job.value = null
@@ -327,47 +347,27 @@ function statusTagType(status: string) {
   return 'info'
 }
 
-let pollHandle: ReturnType<typeof setInterval> | null = null
+const isJobActive = computed(
+  () => !!job.value && ['queued', 'running'].includes(job.value.status),
+)
 
-function setupPolling() {
-  if (pollHandle) clearInterval(pollHandle)
-  pollHandle = setInterval(async () => {
-    if (!job.value || !['queued', 'running'].includes(job.value.status)) {
-      if (pollHandle) clearInterval(pollHandle)
-      pollHandle = null
-      return
-    }
-    await loadDetail(true)
-  }, 5000)
-}
-
-watch(jobId, () => {
-  cifText.value = null
-  interfaceData.value = null
-  void loadDetail()
-  setupPolling()
+const { refresh: refreshJobPoll } = usePolling(() => loadDetail(true), isJobActive, {
+  interval: 6000,
+  immediate: false,
 })
 
 watch(
-  () => job.value?.status,
-  (status) => {
-    if (status && ['queued', 'running'].includes(status)) setupPolling()
+  jobId,
+  async () => {
+    cifText.value = null
+    interfaceData.value = null
+    sequences.value = []
+    queuePos.value = null
+    await loadDetail(false)
+    if (isJobActive.value) void refreshJobPoll()
   },
+  { immediate: true },
 )
-
-onMounted(async () => {
-  await loadDetail()
-  setupPolling()
-  foldStore.startPolling(async () => {
-    if (job.value && ['queued', 'running'].includes(job.value.status)) {
-      await loadDetail(true)
-    }
-  })
-})
-
-onUnmounted(() => {
-  if (pollHandle) clearInterval(pollHandle)
-})
 </script>
 
 <template>
@@ -393,6 +393,18 @@ onUnmounted(() => {
         @export="onDownload"
         @delete="onDelete"
       />
+
+      <div v-if="job.status === 'queued' && queuePos?.position" class="queue-banner page-card">
+        <el-tag size="small" :type="queuePos.lane === 'fast' ? 'success' : 'info'" effect="plain">
+          {{ queuePos.lane === 'fast' ? '单条快通道' : '批量慢通道' }}
+        </el-tag>
+        <span class="queue-banner__text">
+          当前排在 <strong>第 {{ queuePos.position }} 位</strong>
+          <template v-if="queuePos.ahead === 0">（下一个空闲算力槽位将立即开始）</template>
+          <template v-else>（前面还有 {{ queuePos.ahead }} 条排队任务）</template>
+          · 当前池内 {{ queuePos.running_in_pool }} 条正在计算
+        </span>
+      </div>
 
       <div v-if="job.error_message" class="error-box">{{ job.error_message }}</div>
 
@@ -453,6 +465,24 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 0.85rem;
   min-height: calc(100vh - var(--app-topbar-height) - 40px);
+}
+
+.queue-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.65rem 0.9rem;
+  background: #f8fafc;
+}
+
+.queue-banner__text {
+  font-size: 0.86rem;
+  color: #334155;
+
+  strong {
+    color: #0f766e;
+  }
 }
 
 .fold-job__body {

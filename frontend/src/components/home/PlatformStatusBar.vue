@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { ref } from 'vue'
 import { fetchPlatformHealth, type PlatformHealth } from '@/api/health'
+import { usePolling } from '@/composables/usePolling'
 
 defineProps<{
   dark?: boolean
@@ -8,7 +9,6 @@ defineProps<{
 
 const health = ref<PlatformHealth | null>(null)
 const loading = ref(true)
-let timer: ReturnType<typeof setInterval> | undefined
 
 async function load() {
   try {
@@ -20,14 +20,7 @@ async function load() {
   }
 }
 
-onMounted(() => {
-  void load()
-  timer = setInterval(() => void load(), 30_000)
-})
-
-onUnmounted(() => {
-  if (timer) clearInterval(timer)
-})
+usePolling(load, () => true, { interval: 30_000 })
 </script>
 
 <template>

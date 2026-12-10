@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { fetchAdminOverview, type AdminOverview } from '@/api/admin'
+import { usePolling } from '@/composables/usePolling'
 
 const overview = ref<AdminOverview | null>(null)
 const loading = ref(false)
-let timer: ReturnType<typeof setInterval> | undefined
 
 async function load() {
   loading.value = true
@@ -18,14 +18,7 @@ async function load() {
   }
 }
 
-onMounted(() => {
-  void load()
-  timer = setInterval(() => void load(), 15_000)
-})
-
-onUnmounted(() => {
-  if (timer) clearInterval(timer)
-})
+usePolling(load, () => true, { interval: 15_000 })
 </script>
 
 <template>

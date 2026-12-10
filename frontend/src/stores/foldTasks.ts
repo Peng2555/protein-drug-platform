@@ -18,6 +18,13 @@ export const useFoldTasksStore = defineStore('foldTasks', () => {
   const taskFilter = ref<TaskFilter>('all')
   const loading = ref(false)
   const pollTimer = ref<ReturnType<typeof setInterval> | null>(null)
+  let pollInFlight = false
+  let activeTickCallback: (() => void | Promise<void>) | undefined
+  let visibilityBound = false
+
+  function isTabHidden(): boolean {
+    return typeof document !== 'undefined' && document.visibilityState === 'hidden'
+  }
 
   const hasActiveTasks = computed(() =>
     [...jobs.value, ...batches.value, ...mdJobs.value, ...maturationJobs.value].some((t) =>
@@ -84,24 +91,42 @@ export const useFoldTasksStore = defineStore('foldTasks', () => {
   }
 
   function pollIntervalMs() {
-    return hasActiveTasks.value ? 5000 : 15000
+    return hasActiveTasks.value ? 8000 : 20000
   }
 
   function restartPolling() {
     stopPolling()
-    startPolling()
+    startPolling(activeTickCallback)
   }
 
-  function startPolling(onTick?: () => void | Promise<void>) {
-    if (pollTimer.value) return
-    const tick = async () => {
+  async function runPollTick() {
+    if (pollInFlight || isTabHidden()) return
+    pollInFlight = true
+    try {
       await refreshFoldTasks()
       await refreshMdTasks()
       await refreshMaturationTasks()
-      await onTick?.()
+      await activeTickCallback?.()
       if (!hasActiveTasks.value) stopPolling()
+    } finally {
+      pollInFlight = false
     }
-    pollTimer.value = setInterval(tick, pollIntervalMs())
+  }
+
+  function handleVisibilityChange() {
+    if (!isTabHidden() && pollTimer.value && hasActiveTasks.value) {
+      void runPollTick()
+    }
+  }
+
+  function startPolling(onTick?: () => void | Promise<void>) {
+    if (onTick) activeTickCallback = onTick
+    if (!visibilityBound && typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange)
+      visibilityBound = true
+    }
+    if (pollTimer.value) return
+    pollTimer.value = setInterval(() => void runPollTick(), pollIntervalMs())
   }
 
   return {

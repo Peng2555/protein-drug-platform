@@ -265,6 +265,21 @@ def get_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(get
     return _visible_job_out(db, job)
 
 
+@router.get("/{job_id}/queue-position")
+def get_job_queue_position(
+    job_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Return fair queue position for any job readable by current user (or admin)."""
+    from app.core.job_control import compute_job_queue_position
+
+    job = db.get(Job, job_id)
+    if job is None or (job.user_id != user.id and not user.is_admin):
+        raise HTTPException(404, "Job not found")
+    return compute_job_queue_position(db, job)
+
+
 @router.post("/{job_id}/cancel", response_model=JobOut)
 def cancel_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     from app.core.job_control import cancel_job as cancel_job_record

@@ -8,7 +8,7 @@ from typing import Any
 
 from celery.result import AsyncResult
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.celery import celery_app
@@ -279,6 +279,119 @@ def reclaim_zombie_jobs(
         )
     db.flush()
     return results
+
+
+def _pool_for_engine(engine: str) -> tuple[str, set[str]]:
+    """Return (pool_name, engines_sharing_this_pool) matching active worker routing."""
+    if engine == TM_DISULFIDE_ENGINE:
+        return "cpu", {TM_DISULFIDE_ENGINE}
+    fold_pool_engines = {"boltz2", HYDRO_REDESIGN_ENGINE, CIC_PROFILE_ENGINE}
+    if settings.boltz_npu_remote and engine in fold_pool_engines:
+        return "fold", fold_pool_engines
+    all_engines = set(ENGINE_TASK_NAME.keys())
+    if settings.boltz_npu_remote:
+        gpu_engines = all_engines - fold_pool_engines - {TM_DISULFIDE_ENGINE}
+    else:
+        gpu_engines = all_engines - {TM_DISULFIDE_ENGINE}
+    return "gpu", gpu_engines
+
+
+def compute_job_queue_position(db: Session, job: Job) -> dict[str, Any]:
+    """Compute fair queue position considering fast (single) vs batch (slow) lanes."""
+    pool_name, pool_engines = _pool_for_engine(job.engine)
+    is_batch = bool(job.batch_id) and pool_name in ("fold", "gpu")
+    lane = "batch" if is_batch else "fast"
+    if pool_name == "fold":
+        queue_name = settings.celery_fold_batch_queue if is_batch else settings.celery_fold_queue
+    elif pool_name == "gpu":
+        queue_name = settings.celery_gpu_batch_queue if is_batch else settings.celery_gpu_queue
+    else:
+        queue_name = settings.celery_cpu_queue
+
+    running_in_pool = int(
+        db.scalar(
+            select(func.count())
+            .select_from(Job)
+            .where(
+                Job.engine.in_(pool_engines),
+                Job.status == JobStatus.running.value,
+            )
+        )
+        or 0
+    )
+
+    if job.status != JobStatus.queued.value:
+        return {
+            "job_id": job.id,
+            "status": job.status,
+            "pool": pool_name,
+            "lane": lane,
+            "queue": queue_name,
+            "position": None,
+            "ahead": 0,
+            "ahead_fast": 0,
+            "running_in_pool": running_in_pool,
+        }
+
+    earlier_cond = or_(
+        Job.created_at < job.created_at,
+        (Job.created_at == job.created_at) & (Job.id < job.id),
+    )
+
+    if not is_batch:
+        ahead_fast = int(
+            db.scalar(
+                select(func.count())
+                .select_from(Job)
+                .where(
+                    Job.engine.in_(pool_engines),
+                    Job.status == JobStatus.queued.value,
+                    Job.batch_id.is_(None),
+                    earlier_cond,
+                )
+            )
+            or 0
+        )
+        ahead = ahead_fast
+    else:
+        ahead_fast = int(
+            db.scalar(
+                select(func.count())
+                .select_from(Job)
+                .where(
+                    Job.engine.in_(pool_engines),
+                    Job.status == JobStatus.queued.value,
+                    Job.batch_id.is_(None),
+                )
+            )
+            or 0
+        )
+        ahead_batch = int(
+            db.scalar(
+                select(func.count())
+                .select_from(Job)
+                .where(
+                    Job.engine.in_(pool_engines),
+                    Job.status == JobStatus.queued.value,
+                    Job.batch_id.is_not(None),
+                    earlier_cond,
+                )
+            )
+            or 0
+        )
+        ahead = ahead_fast + ahead_batch
+
+    return {
+        "job_id": job.id,
+        "status": job.status,
+        "pool": pool_name,
+        "lane": lane,
+        "queue": queue_name,
+        "position": ahead + 1,
+        "ahead": ahead,
+        "ahead_fast": ahead_fast,
+        "running_in_pool": running_in_pool,
+    }
 
 
 def inspect_workers() -> dict[str, Any]:
