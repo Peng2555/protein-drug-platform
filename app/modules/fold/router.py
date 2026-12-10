@@ -35,9 +35,9 @@ def _is_monomer_job(job: Job) -> bool:
     return len(job.chains_json or {}) <= 1
 
 
-def _job_out(job: Job) -> JobOut:
+def _job_out(job: Job, *, prefer_cached_samples: bool = False) -> JobOut:
     out = JobOut.model_validate(job)
-    extra = fold_sample_payload(job)
+    extra = fold_sample_payload(job, prefer_cached=prefer_cached_samples)
     monomer = _is_monomer_job(job)
     if monomer:
         stored_iptm = job.iptm
@@ -247,7 +247,7 @@ def list_jobs(
     names = usernames_for(db, {item.user_id for item in rows})
     items = []
     for item in rows:
-        out = _job_out(item)
+        out = _job_out(item, prefer_cached_samples=True)
         out.owner_username = names.get(item.user_id)
         items.append(out)
     return JobListOut(items=items, total=total)

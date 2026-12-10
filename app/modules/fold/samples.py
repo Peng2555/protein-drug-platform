@@ -102,7 +102,11 @@ def list_fold_samples(job: Job) -> list[dict]:
     return []
 
 
-def fold_sample_payload(job: Job) -> dict:
+def fold_sample_payload(job: Job, *, prefer_cached: bool = False) -> dict:
+    if job.status != "done":
+        return {}
+    if prefer_cached and isinstance(job.results_json, dict) and job.results_json.get("n_samples"):
+        return {}
     rows = list_fold_samples(job)
     if not rows:
         return {}
