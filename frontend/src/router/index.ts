@@ -302,12 +302,6 @@ const router = createRouter({
             },
           ],
         },
-        {
-          path: 'legacy',
-          name: 'legacy',
-          component: () => import('@/views/LegacyFrameView.vue'),
-          meta: { title: '经典界面' },
-        },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/home' },

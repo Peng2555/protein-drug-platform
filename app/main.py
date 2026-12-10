@@ -27,7 +27,6 @@ from app.modules import ROUTERS
 from app.schemas import HealthOut
 
 ROOT = Path(__file__).resolve().parents[1]
-LEGACY_WEB_DIR = ROOT / "web"
 VUE_DIST_DIR = ROOT / "frontend" / "dist"
 
 logger = logging.getLogger("boltzfold.api")
@@ -191,14 +190,5 @@ def health_ready():
     return JSONResponse(status_code=200 if deps_ok else 503, content=payload)
 
 
-if LEGACY_WEB_DIR.exists():
-    app.mount(
-        "/legacy-app",
-        StaticFiles(directory=str(LEGACY_WEB_DIR), html=True),
-        name="legacy-web",
-    )
-
 if VUE_DIST_DIR.exists():
     app.mount("/", SPAStaticFiles(directory=str(VUE_DIST_DIR), html=True), name="web")
-elif LEGACY_WEB_DIR.exists():
-    app.mount("/", StaticFiles(directory=str(LEGACY_WEB_DIR), html=True), name="web")
