@@ -36,6 +36,8 @@ if [[ -z "$LOCAL_OUT" ]]; then
   LOCAL_OUT="${ROOT}/run/npu_fold_stage/${JOB_ID}"
 fi
 mkdir -p "${LOCAL_OUT}"
+# 从这里开始，提交过程的标准输出和报错都留在任务目录，进程中途退出也能看到。
+exec > >(tee -a "${LOCAL_OUT}/run.log") 2>&1
 
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 "${HOST}")
 RSYNC_SSH="ssh -o BatchMode=yes -o ConnectTimeout=15"

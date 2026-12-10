@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import uuid
 from io import StringIO
 from pathlib import Path
 
@@ -14,6 +15,11 @@ from sqlalchemy.orm import Session
 
 from app.core.celery import celery_app
 from app.common.batch_common import batch_out
+from app.common.batch_structures import (
+    match_batch_structures,
+    materialize_structure_payloads,
+    parse_antibody_samples,
+)
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
@@ -225,7 +231,7 @@ def create_batch(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    parse_vhh_records(body.fasta)
+    parse_antibody_samples(body.fasta)
     batch, jobs = create_and_queue_hydro_redesign_batch(
         db,
         user_id=user.id,
@@ -233,6 +239,44 @@ def create_batch(
         fasta_text=body.fasta,
         allow_cdr=body.allow_cdr,
         allow_charged=body.allow_charged,
+    )
+    db.commit()
+    dispatch_hydro_redesign_jobs(jobs)
+    db.commit()
+    db.refresh(batch)
+    return HydroRedesignBatchCreateOut(batch=batch_out(batch, db), job_ids=[j.id for j in jobs])
+
+
+@router.post("/batches/upload", response_model=HydroRedesignBatchCreateOut, status_code=status.HTTP_201_CREATED)
+async def create_batch_upload(
+    fasta: str = Form(...),
+    name: str | None = Form(default=None),
+    allow_cdr: bool = Form(default=False),
+    allow_charged: bool = Form(default=False),
+    structures: list[UploadFile] | None = File(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """批量疏水改造。结构文件按样本名（第一个 _ 之前）配到 FASTA。"""
+    samples = parse_antibody_samples(fasta)
+    payloads: list[tuple[str, bytes]] = []
+    for upload in structures or []:
+        if not upload.filename:
+            continue
+        payloads.append((upload.filename, await upload.read()))
+    matched: dict[str, Path] = {}
+    if payloads:
+        staging = settings.hydro_redesign_out_root / "_uploads" / user.id / uuid.uuid4().hex
+        named = materialize_structure_payloads(staging, payloads)
+        matched = match_batch_structures([sample_id for sample_id, _chains in samples], named)
+    batch, jobs = create_and_queue_hydro_redesign_batch(
+        db,
+        user_id=user.id,
+        name=name.strip() if name and name.strip() else "",
+        fasta_text=fasta,
+        allow_cdr=allow_cdr,
+        allow_charged=allow_charged,
+        structures=matched,
     )
     db.commit()
     dispatch_hydro_redesign_jobs(jobs)

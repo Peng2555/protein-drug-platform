@@ -43,6 +43,23 @@ export async function createHydroRedesignBatch(body: HydroRedesignCreateBody) {
   })
 }
 
+export async function uploadHydroRedesignBatch(
+  fasta: string,
+  structures: File[],
+  body: Pick<HydroRedesignCreateBody, 'name' | 'allow_cdr' | 'allow_charged'>,
+) {
+  const fd = new FormData()
+  fd.append('fasta', fasta)
+  if (body.name) fd.append('name', body.name)
+  fd.append('allow_cdr', String(Boolean(body.allow_cdr)))
+  fd.append('allow_charged', String(Boolean(body.allow_charged)))
+  for (const file of structures) fd.append('structures', file)
+  return apiJson<{ batch: Batch; job_ids: string[] }>('/api/hydro-redesign-jobs/batches/upload', {
+    method: 'POST',
+    data: fd,
+  })
+}
+
 export async function deleteHydroRedesignBatch(id: string) {
   await apiJson(`/api/hydro-redesign-jobs/batches/${id}`, { method: 'DELETE' })
 }

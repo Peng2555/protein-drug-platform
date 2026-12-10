@@ -15,6 +15,11 @@ from app.core.engines import HYDRO_REDESIGN_ENGINE
 from app.common.job_paths import sanitize_label
 from app.core.models import Batch, Job, JobStatus
 from app.core.queue import dispatch_fold_compute
+from app.common.batch_structures import (
+    assert_structure_sequences,
+    fasta_for_chains,
+    parse_antibody_samples,
+)
 from app.common.sequence_inputs import (
     parse_fasta_chain_lengths,
     parse_vhh_records as parse_common_vhh_records,
@@ -112,12 +117,13 @@ def create_and_queue_hydro_redesign_batch(
     fasta_text: str,
     allow_cdr: bool = False,
     allow_charged: bool = False,
+    structures: dict[str, Path] | None = None,
 ) -> tuple[Batch, list[Job]]:
-    records = parse_vhh_records(fasta_text)
+    samples = parse_antibody_samples(fasta_text)
     cap = int(settings.hydro_redesign_max_batch)
-    if len(records) > cap:
-        raise HTTPException(400, f"批量最多 {cap} 条 VHH，当前 {len(records)} 条")
-    batch_name = (name or "").strip() or f"疏水改造_{len(records)}条"
+    if len(samples) > cap:
+        raise HTTPException(400, f"批量最多 {cap} 个抗体，当前 {len(samples)} 个")
+    batch_name = (name or "").strip() or f"疏水改造_{len(samples)}个"
     batch = Batch(
         user_id=user_id,
         name=batch_name,
@@ -126,25 +132,29 @@ def create_and_queue_hydro_redesign_batch(
         target_chain_id="",
         target_sequence="",
         heavy_chain_id="H",
-        heavy_chain_count=len(records),
+        heavy_chain_count=len(samples),
         use_msa_server=True,
     )
     db.add(batch)
     db.flush()
     jobs: list[Job] = []
-    for hid, seq in records:
-        fasta = f">H\n{seq}\n"
-        job_name = f"{batch_name}_{hid}"[:128]
+    structures = structures or {}
+    for sample_id, chains in samples:
+        structure_path = structures.get(sample_id)
+        if structure_path is not None:
+            assert_structure_sequences(sample_id, structure_path, chains)
+        job_name = f"{batch_name}_{sample_id}"[:128]
         jobs.append(
             create_and_queue_hydro_redesign_job(
                 db,
                 user_id=user_id,
                 name=job_name,
-                fasta_text=fasta,
+                fasta_text=fasta_for_chains(chains),
+                structure_path=structure_path,
                 allow_cdr=allow_cdr,
                 allow_charged=allow_charged,
                 batch_id=batch.id,
-                heavy_chain_id=hid,
+                heavy_chain_id=sample_id,
                 defer_dispatch=True,
             )
         )

@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     celery_gpu_queue: str = "gpu"  # MD 等仍走本机 NVIDIA
     celery_fold_queue: str = "fold"
     celery_fold_concurrency: int = 8
+    # Redis 未确认消息默认 1 小时后会重新投递。结构预测经常超过 1 小时，
+    # 不调长的话同一条任务会每小时再占一张 NPU。worker 真退出时仍靠
+    # task_reject_on_worker_lost 立刻回到队列。
+    celery_visibility_timeout: int = 60 * 60 * 24
     celery_cpu_queue: str = "cpu"
     celery_cpu_concurrency: int = 2
     boltz_npu_remote: bool = False
@@ -121,6 +125,43 @@ class Settings(BaseSettings):
 
     api_host: str = "0.0.0.0"
     api_port: int = 8765
+
+    # Platform observability, database pool, and security controls
+    log_level: str = "INFO"
+    log_max_bytes: int = 20 * 1024 * 1024  # 20 MB per rotated file
+    log_backup_count: int = 5
+    log_json: bool = False
+
+    cors_allow_origins: str = ""  # comma-separated whitelist; empty = regex-matched http(s) LAN origins
+
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_pool_recycle: int = 1800
+    db_pool_timeout: int = 30
+
+    rate_limit_login_max: int = 15
+    rate_limit_login_window_seconds: int = 300
+    rate_limit_register_max: int = 5
+    rate_limit_register_window_seconds: int = 600
+
+    disk_warn_percent: float = 85.0
+    disk_critical_percent: float = 92.0
+    allow_local_structure_path: bool = False
+
+    # Celery soft/hard time limits (seconds). Soft raises SoftTimeLimitExceeded first.
+    celery_soft_time_limit_fold: int = 60 * 60 * 6
+    celery_time_limit_fold: int = 60 * 60 * 6 + 300
+    celery_soft_time_limit_gpu: int = 60 * 60 * 12
+    celery_time_limit_gpu: int = 60 * 60 * 12 + 600
+    celery_soft_time_limit_cpu: int = 60 * 60 * 8
+    celery_time_limit_cpu: int = 60 * 60 * 8 + 300
+    zombie_running_stale_minutes: int = 60
+
+    def cors_origins_list(self) -> list[str]:
+        raw = (self.cors_allow_origins or "").strip()
+        if not raw:
+            return []
+        return [item.strip() for item in raw.split(",") if item.strip()]
 
 
 settings = Settings()

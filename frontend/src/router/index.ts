@@ -271,10 +271,36 @@ const router = createRouter({
           },
         ),
         {
-          path: 'admin/users',
-          name: 'admin-users',
-          component: () => import('@/views/admin/AdminUsersView.vue'),
-          meta: { title: '用户管理', admin: true },
+          path: 'admin',
+          component: () => import('@/views/admin/AdminWorkspaceView.vue'),
+          meta: { title: '平台管理', admin: true },
+          children: [
+            { path: '', name: 'admin', redirect: { name: 'admin-overview' } },
+            {
+              path: 'overview',
+              name: 'admin-overview',
+              component: () => import('@/views/admin/AdminOverviewView.vue'),
+              meta: { title: '系统总览', admin: true },
+            },
+            {
+              path: 'jobs',
+              name: 'admin-jobs',
+              component: () => import('@/views/admin/AdminJobsView.vue'),
+              meta: { title: '全局任务', admin: true },
+            },
+            {
+              path: 'users',
+              name: 'admin-users',
+              component: () => import('@/views/admin/AdminUsersView.vue'),
+              meta: { title: '用户与配额', admin: true },
+            },
+            {
+              path: 'audit',
+              name: 'admin-audit',
+              component: () => import('@/views/admin/AdminAuditView.vue'),
+              meta: { title: '审计日志', admin: true },
+            },
+          ],
         },
         {
           path: 'legacy',
@@ -307,6 +333,17 @@ router.beforeEach(async (to) => {
     if (!auth.user?.is_admin) return { name: 'home' }
   }
   return true
+})
+
+router.onError((error) => {
+  console.error(error)
+  const host = document.querySelector('.app-content')
+  if (!(host instanceof HTMLElement)) return
+  host.replaceChildren()
+  const box = document.createElement('div')
+  box.style.padding = '1.5rem'
+  box.innerHTML = '<h1 style="margin:0 0 .5rem;font-size:1.2rem">页面没有加载出来</h1><p>页面脚本和服务器上的文件对不上。请按 Ctrl+Shift+R 强制刷新。</p>'
+  host.appendChild(box)
 })
 
 router.afterEach((to) => {

@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 ROUTER_MODULES = (
     "app.modules.auth.router",
+    "app.modules.admin.router",
     "app.modules.antibody_projects.router",
     "app.modules.fold.router",
     "app.modules.fold.batch_router",
@@ -73,7 +74,8 @@ def test_sqlalchemy_table_and_column_contracts_are_unchanged() -> None:
     } == {
         "users": (
             "id", "username", "email", "password_hash", "is_active", "is_admin",
-            "account_status", "token_version", "created_at",
+            "account_status", "token_version", "max_queued_jobs", "last_login_at",
+            "created_at",
         ),
         "batches": (
             "id", "user_id", "name", "batch_type", "target_name",
@@ -112,11 +114,24 @@ def test_celery_configuration_and_task_registry_are_unchanged() -> None:
     assert celery_app.conf.result_backend == config.settings.redis_url
     assert celery_app.conf.include == ["worker.tasks"]
     assert celery_app.conf.task_default_queue == config.settings.celery_gpu_queue
+    assert celery_app.conf.task_acks_late is True
+    assert celery_app.conf.task_reject_on_worker_lost is True
+    assert celery_app.conf.broker_transport_options["visibility_timeout"] == (
+        config.settings.celery_visibility_timeout
+    )
+    assert config.settings.celery_visibility_timeout >= 60 * 60 * 12
     assert celery_app.conf.task_routes == {
         "worker.tasks.run_fold_job": {"queue": config.settings.celery_gpu_queue},
         "worker.tasks.run_md_job": {"queue": config.settings.celery_gpu_queue},
         "worker.tasks.run_tm_disulfide_job": {"queue": config.settings.celery_cpu_queue},
     }
+    annotations = celery_app.conf.task_annotations or {}
+    assert "worker.tasks.run_fold_job" in annotations
+    assert "worker.tasks.run_md_job" in annotations
+    assert "worker.tasks.run_tm_disulfide_job" in annotations
+    assert annotations["worker.tasks.run_fold_job"]["soft_time_limit"] == (
+        config.settings.celery_soft_time_limit_fold
+    )
     assert {
         name for name in celery_app.tasks if name.startswith("worker.tasks.run_")
     } == TASK_NAMES
@@ -151,4 +166,5 @@ def test_old_modules_are_removed_and_startup_uses_new_celery_path() -> None:
     assert "from app.core.celery import celery_app" in start
     assert "celery_app.worker_main" in start
     assert "start_fold_workers" in start
+    assert "celery-fold.lock" in start
     assert 'celery -A app.core.celery worker' in stop

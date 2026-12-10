@@ -36,6 +36,7 @@ const tableTab = ref<'combos' | 'wetlab' | 'all' | 'patches'>('combos')
 const selectedPatchId = ref<string | null>(null)
 const selectedResidue = ref<{ chainId: string; resi: number } | null>(null)
 const selectedComboLabel = ref<string | null>(null)
+const loadError = ref('')
 
 const params = computed(() => job.value?.params_json || {})
 const residues = computed(() => parseHydroResidues(residueRows.value))
@@ -103,6 +104,7 @@ function pickResidue(chainId: string, resi: number, patchId?: string | null) {
 
 async function load() {
   const id = route.params.id as string
+  loadError.value = ''
   try {
     job.value = await fetchHydroRedesignJob(id)
     const prog = await fetchHydroRedesignProgress(id)
@@ -127,7 +129,8 @@ async function load() {
       }
     }
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '加载失败')
+    loadError.value = e instanceof Error ? e.message : '加载失败'
+    ElMessage.error(loadError.value)
   }
 }
 
@@ -339,7 +342,12 @@ const mutationTable = computed(() => {
 </script>
 
 <template>
-  <div v-if="job" class="hydro-page">
+  <div v-if="!job" class="hydro-page hydro-page--pending">
+    <h1>正在打开任务</h1>
+    <p v-if="loadError">{{ loadError }}</p>
+    <p v-else>如果这里一直空白，请按 Ctrl+Shift+R 强制刷新。</p>
+  </div>
+  <div v-else class="hydro-page">
     <header class="hydro-top">
       <div>
         <p class="hydro-top__kicker">抗体疏水性改造</p>
@@ -683,6 +691,11 @@ const mutationTable = computed(() => {
   flex-direction: column;
   gap: 1rem;
   padding-bottom: 1.5rem;
+}
+
+.hydro-page--pending h1 {
+  margin: 0;
+  font-size: 1.2rem;
 }
 
 .hydro-top {

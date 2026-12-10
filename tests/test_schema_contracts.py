@@ -116,7 +116,9 @@ def test_defaults_and_response_serialization_are_unchanged() -> None:
     )
     assert schemas.UserOut.model_validate(source).model_dump(mode="json") == {
         "id": "u1", "username": "alice", "email": None, "is_active": True,
-        "is_admin": False, "account_status": "active", "created_at": "2026-01-02T00:00:00",
+        "is_admin": False, "account_status": "active",
+        "max_queued_jobs": None, "last_login_at": None,
+        "created_at": "2026-01-02T00:00:00",
     }
 
 

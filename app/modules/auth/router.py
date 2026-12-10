@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -11,8 +11,12 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_admin
 from app.core.models import User
+from app.core.audit import write_audit
+from app.core.job_control import utcnow
+from app.core.rate_limit import client_ip_from_request, enforce_rate_limit
 from app.schemas.auth import (
     AdminPasswordReset,
+    AdminUserQuotaUpdate,
     AdminUserUpdate,
     PasswordChange,
     RegisterOut,
@@ -29,7 +33,13 @@ DISABLED_USER_MSG = "账号已被禁用，请联系管理员"
 
 
 @router.post("/register", response_model=RegisterOut)
-def register(body: UserCreate, db: Session = Depends(get_db)):
+def register(body: UserCreate, request: Request, db: Session = Depends(get_db)):
+    enforce_rate_limit(
+        f"register:{client_ip_from_request(request)}",
+        limit=settings.rate_limit_register_max,
+        window_seconds=settings.rate_limit_register_window_seconds,
+        detail="注册请求过于频繁，请稍后再试",
+    )
     if not settings.allow_registration:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "当前不允许自助注册，请联系管理员创建账号")
 
@@ -68,7 +78,14 @@ def register(body: UserCreate, db: Session = Depends(get_db)):
 
 
 @router.post("/login", response_model=TokenOut)
-def login(body: UserLogin, db: Session = Depends(get_db)):
+def login(body: UserLogin, request: Request, db: Session = Depends(get_db)):
+    ip = client_ip_from_request(request)
+    enforce_rate_limit(
+        f"login:{ip}:{body.username.strip().lower()}",
+        limit=settings.rate_limit_login_max,
+        window_seconds=settings.rate_limit_login_window_seconds,
+        detail="登录尝试过于频繁，请稍后再试",
+    )
     user = db.scalar(select(User).where(User.username == body.username))
     if not user or not verify_password(body.password, user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid username or password")
@@ -76,6 +93,9 @@ def login(body: UserLogin, db: Session = Depends(get_db)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, DISABLED_USER_MSG)
     if not user.is_active or user.account_status == "pending":
         raise HTTPException(status.HTTP_403_FORBIDDEN, PENDING_APPROVAL_MSG)
+    user.last_login_at = utcnow()
+    db.commit()
+    db.refresh(user)
     token = create_access_token(user.id, user.token_version or 1)
     return TokenOut(access_token=token, user=UserOut.model_validate(user))
 
@@ -121,8 +141,9 @@ def list_users(
 @router.post("/users/{user_id}/approve", response_model=UserOut)
 def approve_user(
     user_id: str,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    actor: User = Depends(require_admin),
 ):
     user = db.get(User, user_id)
     if not user:
@@ -131,6 +152,15 @@ def approve_user(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "该账号已禁用，请先启用")
     user.account_status = "active"
     user.is_active = True
+    write_audit(
+        db,
+        actor=actor,
+        action="user.approve",
+        target_type="user",
+        target_id=user.id,
+        detail={"username": user.username},
+        request=request,
+    )
     db.commit()
     db.refresh(user)
     return UserOut.model_validate(user)
@@ -139,6 +169,7 @@ def approve_user(
 @router.post("/users/{user_id}/disable", response_model=UserOut)
 def disable_user(
     user_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     actor: User = Depends(require_admin),
 ):
@@ -148,6 +179,15 @@ def disable_user(
     if user.id == actor.id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "不能禁用当前登录的管理员")
     _set_status(user, "disabled")
+    write_audit(
+        db,
+        actor=actor,
+        action="user.disable",
+        target_type="user",
+        target_id=user.id,
+        detail={"username": user.username},
+        request=request,
+    )
     db.commit()
     db.refresh(user)
     return UserOut.model_validate(user)
@@ -156,14 +196,24 @@ def disable_user(
 @router.post("/users/{user_id}/enable", response_model=UserOut)
 def enable_user(
     user_id: str,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    actor: User = Depends(require_admin),
 ):
     user = db.get(User, user_id)
     if not user:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "用户不存在")
     user.account_status = "active"
     user.is_active = True
+    write_audit(
+        db,
+        actor=actor,
+        action="user.enable",
+        target_type="user",
+        target_id=user.id,
+        detail={"username": user.username},
+        request=request,
+    )
     db.commit()
     db.refresh(user)
     return UserOut.model_validate(user)
@@ -173,6 +223,7 @@ def enable_user(
 def update_user_admin(
     user_id: str,
     body: AdminUserUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     actor: User = Depends(require_admin),
 ):
@@ -182,6 +233,41 @@ def update_user_admin(
     if user.id == actor.id and not body.is_admin:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "不能取消自己的管理员权限")
     user.is_admin = body.is_admin
+    write_audit(
+        db,
+        actor=actor,
+        action="user.set_admin",
+        target_type="user",
+        target_id=user.id,
+        detail={"username": user.username, "is_admin": body.is_admin},
+        request=request,
+    )
+    db.commit()
+    db.refresh(user)
+    return UserOut.model_validate(user)
+
+
+@router.patch("/users/{user_id}/quota", response_model=UserOut)
+def update_user_quota(
+    user_id: str,
+    body: AdminUserQuotaUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_admin),
+):
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "用户不存在")
+    user.max_queued_jobs = body.max_queued_jobs
+    write_audit(
+        db,
+        actor=actor,
+        action="user.set_quota",
+        target_type="user",
+        target_id=user.id,
+        detail={"username": user.username, "max_queued_jobs": body.max_queued_jobs},
+        request=request,
+    )
     db.commit()
     db.refresh(user)
     return UserOut.model_validate(user)
@@ -191,14 +277,24 @@ def update_user_admin(
 def reset_user_password(
     user_id: str,
     body: AdminPasswordReset,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    actor: User = Depends(require_admin),
 ):
     user = db.get(User, user_id)
     if not user:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "用户不存在")
     user.password_hash = hash_password(body.new_password)
     _bump_token(user)
+    write_audit(
+        db,
+        actor=actor,
+        action="user.reset_password",
+        target_type="user",
+        target_id=user.id,
+        detail={"username": user.username},
+        request=request,
+    )
     db.commit()
     db.refresh(user)
     return UserOut.model_validate(user)

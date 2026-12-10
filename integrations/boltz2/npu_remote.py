@@ -70,17 +70,24 @@ def run_boltz_predict_npu(
         "--local-out",
         str(out_dir),
     ]
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        env=env,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+    except OSError as exc:
+        text = f"启动 submit_one.sh 失败: {exc}\n"
+        (out_dir / "run.log").write_text(text, encoding="utf-8")
+        (out_dir / "error.log").write_text(text, encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 1, "", text)
     log_path = out_dir / "log.txt"
     combined = "\n".join(filter(None, [proc.stdout, proc.stderr]))
     if log_path.is_file():
         combined = (combined + "\n" + log_path.read_text(encoding="utf-8", errors="replace")).strip()
+    (out_dir / "run.log").write_text(combined, encoding="utf-8")
     if proc.returncode != 0:
-        (out_dir / "error.log").write_text(combined[-8000:], encoding="utf-8")
+        (out_dir / "error.log").write_text(combined, encoding="utf-8")
     return subprocess.CompletedProcess(cmd, proc.returncode, combined, proc.stderr or "")

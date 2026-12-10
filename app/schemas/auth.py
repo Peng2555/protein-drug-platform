@@ -23,6 +23,8 @@ class UserOut(BaseModel):
     is_active: bool = True
     is_admin: bool = False
     account_status: str = "active"
+    max_queued_jobs: int | None = None
+    last_login_at: datetime | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -39,6 +41,14 @@ class AdminPasswordReset(BaseModel):
 
 class AdminUserUpdate(BaseModel):
     is_admin: bool
+
+
+class AdminUserQuotaUpdate(BaseModel):
+    max_queued_jobs: int | None = Field(
+        default=None,
+        description="每用户排队+运行上限；null 表示跟随全局 MAX_JOBS_PER_USER_QUEUED，0 表示不限制",
+        ge=0,
+    )
 
 
 class RegisterOut(BaseModel):

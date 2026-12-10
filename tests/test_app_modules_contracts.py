@@ -57,6 +57,7 @@ SECOND_MODULE_FILES = {
         "service.py",
         "samples.py",
         "interface.py",
+        "access.py",
     },
     "md": {"__init__.py", "router.py", "service.py"},
     "design": {"__init__.py", "router.py", "service.py"},
@@ -95,7 +96,7 @@ THIRD_ROUTER_SERVICE_EXPORTS = {
     },
 }
 
-OPENAPI_SHA256 = "7452d74c7d69aeeed557e54abc628d89300f8a64bcc9783b584727d2f2dea482"
+OPENAPI_SHA256 = "bc8bb68a9a4e491feeee04d0cc12228e985f8c24e508eef5335cbf3195b06b1f"
 
 
 def test_first_module_group_has_exact_vertical_layout():
@@ -301,5 +302,5 @@ def test_openapi_contract_is_stable_after_third_module_move():
         separators=(",", ":"),
         sort_keys=True,
     )
-    assert len(schema["paths"]) == 132
+    assert len(schema["paths"]) == 145
     assert hashlib.sha256(payload.encode()).hexdigest() == OPENAPI_SHA256

@@ -7,11 +7,22 @@ PORT="${PORT:-8765}"
 LOG_DIR="$ROOT/logs"
 PID_DIR="$LOG_DIR"
 
+pid_is_worker() {
+  local pid="$1" cmd
+  [[ -r "/proc/${pid}/cmdline" ]] || return 1
+  cmd="$(tr '\0' ' ' < "/proc/${pid}/cmdline")"
+  # Celery 启动后会改写进程标题，cmdline 里不再有原来的 python -c。
+  [[ "$cmd" == *celery_app.worker_main* || "$cmd" == *celeryd:* ]]
+}
+
 cd "$ROOT"
 mkdir -p "$LOG_DIR"
 
 # shellcheck disable=SC1091
 [[ -f "$ROOT/scripts/docker_rootless.env" ]] && source "$ROOT/scripts/docker_rootless.env"
+
+# 快照写失败时继续接受队列写入。运行中的容器还是旧启动参数，所以每次拉起平台都再设一次。
+docker exec boltzfold-redis redis-cli CONFIG SET stop-writes-on-bgsave-error no >/dev/null 2>&1 || true
 
 if [[ -f "$ROOT/.env" ]]; then
   set -a
@@ -64,7 +75,7 @@ start_gpu_workers() {
   echo "=== Start GPU workers (queue=${CELERY_GPU_QUEUE}, MD/ESMFold, count=${CELERY_GPU_COUNT}) ==="
   for (( gpu=0; gpu<CELERY_GPU_COUNT; gpu++ )); do
     pid_file="$PID_DIR/celery-gpu${gpu}.pid"
-    if [[ -f "$pid_file" ]] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
+    if [[ -f "$pid_file" ]] && pid_is_worker "$(cat "$pid_file")"; then
       echo "  GPU $gpu: already running (PID $(cat "$pid_file"))"
       continue
     fi
@@ -85,8 +96,17 @@ start_fold_workers() {
   local queue="${CELERY_FOLD_QUEUE:-fold}"
   local conc="${CELERY_FOLD_CONCURRENCY:-8}"
   local pid_file="$PID_DIR/celery-fold.pid"
-  if [[ -f "$pid_file" ]] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
+  local lock_file="$PID_DIR/celery-fold.lock"
+  if [[ -f "$pid_file" ]] && pid_is_worker "$(cat "$pid_file")"; then
     echo "Fold worker already running (PID $(cat "$pid_file"))"
+    return
+  fi
+  # 进程自己也会占这把锁。手动再起一个同名 worker 时，这里先拒绝，避免两套进程抢同一队列。
+  if ! flock -n "$lock_file" -c true; then
+    if [[ -s "$lock_file" ]]; then
+      cp "$lock_file" "$pid_file"
+    fi
+    echo "Fold worker already running (lock ${lock_file})"
     return
   fi
   echo "=== Start fold workers (queue=${queue}, NPU remote, concurrency=${conc}) ==="
@@ -100,7 +120,7 @@ start_cpu_workers() {
   local queue="${CELERY_CPU_QUEUE:-cpu}"
   local conc="${CELERY_CPU_CONCURRENCY:-2}"
   local pid_file="$PID_DIR/celery-cpu.pid"
-  if [[ -f "$pid_file" ]] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
+  if [[ -f "$pid_file" ]] && pid_is_worker "$(cat "$pid_file")"; then
     echo "CPU worker already running (PID $(cat "$pid_file"))"
     return
   fi

@@ -9,6 +9,7 @@ import SubmissionModeTabs, { type SubmissionMode } from '@/components/forms/Subm
 import {
   createHydroRedesignBatch,
   createHydroRedesignJob,
+  uploadHydroRedesignBatch,
   uploadHydroRedesignJob,
 } from '@/api/hydroRedesign'
 import { useModuleJobsStore } from '@/stores/moduleJobs'
@@ -17,10 +18,14 @@ const EXAMPLE_FASTA = `>H
 QVQLVESGGGLVQAGGSLRLSCAASGFTFSSYAMGWFRQAPGKEREFVAAISWSGGSTYYADSVKGRFTISRDNAKNTVYLQMNSLKPEDTAVYYCAADSSRRYDYWGQGTQVTVSS
 `
 
-const EXAMPLE_BATCH = `>nb1
+const EXAMPLE_BATCH = `>RL001_H
 QVQLVESGGGLVQAGGSLRLSCAASGFTFSSYAMGWFRQAPGKEREFVAAISWSGGSTYYADSVKGRFTISRDNAKNTVYLQMNSLKPEDTAVYYCAADSSRRYDYWGQGTQVTVSS
->nb2
+>RL001_L
+EIVLTQSPGTLSLSPGERATLSCRASQSVSSSYLAWYQQKPGQAPRLLIYGASSRATGIPDRFSGSGSGTDFTLTISRLEPEDFAVYYCQQYGSSPLTFGQGTKVEIK
+>RL002_H
 EVQLVESGGGLVQAGGSLRLSCAASGFTFSSYAMGWFRQAPGKEREFVAAISWSGGSTYYADSVKGRFTISRDNAKNTVYLQMNSLKPEDTAVYYCAADSSRRYDYWGQGTQVTVSS
+>RL002_L
+DIQMTQSPSSLSASVGDRVTITCRASQSISSYLNWYQQKPGKAPKLLIYAASSLQSGVPSRFSGSGSGTDFTLTISSLQPEDFATYYCQQSYSTPLTFGGGTKVEIK
 `
 
 const router = useRouter()
@@ -38,12 +43,19 @@ const mode = ref<SubmissionMode>('single')
 const name = ref('')
 const fasta = ref('')
 const structureFile = ref<File | null>(null)
+const batchStructureFiles = ref<File[]>([])
+const batchUploadKey = ref(0)
+const fastaUploadKey = ref(0)
+const fastaFileNames = ref<string[]>([])
+let fastaLoadGen = 0
+
+const FASTA_NAME = /\.(fasta|fa|fas|faa|txt)$/i
 const allowCdr = ref(false)
 const allowCharged = ref(false)
 const submitting = ref(false)
 
 const fastaPlaceholder = computed(() =>
-  mode.value === 'batch' ? '>nb1\nQVQL...\n>nb2\nEVQL...' : '>H\nQVQLVESGGGLV...',
+  mode.value === 'batch' ? '>RL002_H\nQLQ...\n>RL002_L\nEIV...' : '>H\nQVQLVESGGGLV...',
 )
 const recordCount = computed(() => {
   const text = fasta.value.trim()
@@ -52,6 +64,21 @@ const recordCount = computed(() => {
   if (!headers) return text.replace(/\s+/g, '').length >= 20 ? 1 : 0
   return headers.length
 })
+const sampleCount = computed(() => {
+  const text = fasta.value.trim()
+  if (!text) return 0
+  if (!text.includes('>')) return recordCount.value
+  const seen = new Set<string>()
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('>')) continue
+    const token = trimmed.slice(1).trim().split(/\s+/)[0] || ''
+    if (!token) continue
+    const sample = token.includes('_') ? token.split('_')[0] : token
+    seen.add(sample.toLowerCase())
+  }
+  return seen.size
+})
 
 function fillExample() {
   fasta.value = (mode.value === 'batch' ? EXAMPLE_BATCH : EXAMPLE_FASTA).trim() + '\n'
@@ -59,14 +86,65 @@ function fillExample() {
 
 function setMode(next: SubmissionMode) {
   mode.value = next
-  if (next === 'batch') structureFile.value = null
+}
+
+function onBatchStructures(_file: unknown, files: { raw?: File }[]) {
+  batchStructureFiles.value = files.map((item) => item.raw).filter((file): file is File => !!file)
+}
+
+async function readFastaList(files: File[]) {
+  const gen = ++fastaLoadGen
+  const accepted = files.filter((file) => FASTA_NAME.test(file.name))
+  const rejected = files.filter((file) => !FASTA_NAME.test(file.name))
+  if (rejected.length) {
+    ElMessage.warning(`已跳过非 FASTA 文件：${rejected.map((file) => file.name).join('、')}`)
+  }
+  if (!accepted.length) return
+  const chunks: string[] = []
+  for (const file of accepted) {
+    chunks.push((await file.text()).replace(/^\uFEFF/, '').trim())
+  }
+  if (gen !== fastaLoadGen) return
+  const text = chunks.filter(Boolean).join('\n')
+  if (!text) {
+    ElMessage.warning('FASTA 文件是空的')
+    return
+  }
+  fasta.value = text.endsWith('\n') ? text : `${text}\n`
+  fastaFileNames.value = accepted.map((file) => file.name)
+}
+
+function onFastaUpload(_file: unknown, files: { raw?: File }[]) {
+  const selected = files.map((item) => item.raw).filter((file): file is File => !!file)
+  if (!selected.length) {
+    fastaFileNames.value = []
+    return
+  }
+  void readFastaList(selected)
+}
+
+function onFastaDrop(event: DragEvent) {
+  const files = Array.from(event.dataTransfer?.files ?? [])
+  if (files.length) void readFastaList(files)
+}
+
+function clearFastaFiles() {
+  fastaFileNames.value = []
+  fasta.value = ''
+  fastaUploadKey.value += 1
+  fastaLoadGen += 1
+}
+
+function clearBatchStructures() {
+  batchStructureFiles.value = []
+  batchUploadKey.value += 1
 }
 
 async function submit() {
   const seq = fasta.value.trim()
   if (mode.value === 'batch') {
-    if (recordCount.value < 2) {
-      ElMessage.warning('批量至少两条 VHH，每条记录一个表头')
+    if (sampleCount.value < 2) {
+      ElMessage.warning('批量至少两个抗体。样本名是表头里第一个 _ 之前的部分，轻重链写成 样本名_H / 样本名_L')
       return
     }
   } else if (seq.replace(/>[^\n]*\n?/g, '').replace(/\s/g, '').length < 20) {
@@ -82,7 +160,9 @@ async function submit() {
       allow_charged: allowCharged.value,
     }
     if (mode.value === 'batch') {
-      const created = await createHydroRedesignBatch(payload)
+      const created = batchStructureFiles.value.length
+        ? await uploadHydroRedesignBatch(seq, batchStructureFiles.value, payload)
+        : await createHydroRedesignBatch(payload)
       await moduleJobs.refreshHydroRedesign()
       ElMessage.success(`已提交 ${created.job_ids.length} 条疏水改造`)
       router.push({ name: 'hydro-redesign-batch', params: { id: created.batch.id } })
@@ -118,7 +198,7 @@ async function submit() {
       <p class="mp-form__desc">
         用 Boltz2 折出的抗体结构（或上传 PDB/CIF）识别表面疏水斑，再枚举亲水氨基酸替换。
         默认冻结 CDR、Cys、N/C 端各 4 位，并排除新 N-糖基化。突变体不重新折叠，斑分按 WT 该残基疏水贡献近似。
-        批量模式按每条 VHH 独立折叠与改造。
+        批量时，表头 >样本名_H / >样本名_L 合成一个抗体。已有结构按文件名第一个 _ 之前的样本名对应，并核对序列一致后再跳过折叠。
       </p>
     </header>
 
@@ -152,19 +232,39 @@ async function submit() {
             <label class="field__label">{{ mode === 'batch' ? 'VHH FASTA' : '抗体 FASTA' }} <span class="req">*</span></label>
             <p class="field__hint">
               <template v-if="mode === 'single'">
-                只接受链 ID <code>H</code> 或 <code>H</code>+<code>L</code>。单链无表头时会自动包成 &gt;H。无抗原。
+                只接受链 ID <code>H</code> 或 <code>H</code>+<code>L</code>。可粘贴，也可拖拽 .fasta / .fa 文件。单链无表头时会自动包成 &gt;H。无抗原。
               </template>
               <template v-else>
-                每条记录一条 VHH，表头作为分子 ID。最多 100 条，各自独立折叠改造。批量不上传结构。
+                轻重链写成 <code>&gt;RL002_H</code>、<code>&gt;RL002_L</code>，样本名是第一个 _ 之前的部分。可一次拖入多个 .fasta / .fa，按选择顺序拼在一起。没有结构的抗体仍用 Boltz2 折叠。
               </template>
               <button type="button" class="link-btn" @click="fillExample">填入示例</button>
-              <FastaRecordCount :count="recordCount" tone="green" />
+              <FastaRecordCount v-if="mode === 'single'" :count="recordCount" tone="green" />
+              <span v-else-if="sampleCount" class="sample-count">已识别 {{ sampleCount }} 个抗体</span>
             </p>
+            <div v-if="fastaFileNames.length" class="upload-done">
+              <span>{{ fastaFileNames.join('、') }}</span>
+              <button type="button" class="link-btn" @click="clearFastaFiles">清空</button>
+            </div>
+            <el-upload
+              :key="`${mode}-${fastaUploadKey}`"
+              drag
+              multiple
+              class="upload-zone"
+              :auto-upload="false"
+              accept=".fasta,.fa,.fas,.faa,.txt"
+              :on-change="onFastaUpload"
+              :on-remove="onFastaUpload"
+            >
+              <p class="upload-zone__title">拖拽或点击上传 FASTA，可多选</p>
+            </el-upload>
             <el-input
               v-model="fasta"
+              class="fasta-box"
               type="textarea"
               :rows="mode === 'batch' ? 14 : 10"
               :placeholder="fastaPlaceholder"
+              @dragover.prevent
+              @drop.prevent="onFastaDrop"
             />
           </div>
 
@@ -176,6 +276,31 @@ async function submit() {
               title="拖拽或点击上传抗体结构"
               accent="green"
             />
+          </div>
+
+          <div v-else class="field">
+            <label class="field__label">已有结构（可选）</label>
+            <p class="field__hint">
+              上传 PDB/CIF，或一个包含这些文件的 zip。文件名第一个 _ 之前是样本名，例如
+              <code>&gt;RL002_H</code> 与 <code>&gt;RL002_L</code> 对应 <code>RL002_model.cif</code>。
+              结构里的序列必须和 FASTA 一致，否则拒绝提交。对上的抗体跳过 Boltz2，其余抗体仍折叠。
+            </p>
+            <div v-if="batchStructureFiles.length" class="upload-done">
+              <span>{{ batchStructureFiles.map((file) => file.name).join('、') }}</span>
+              <button type="button" class="link-btn" @click="clearBatchStructures">清空</button>
+            </div>
+            <el-upload
+              :key="batchUploadKey"
+              drag
+              multiple
+              class="upload-zone"
+              :auto-upload="false"
+              accept=".pdb,.cif,.mmcif,.zip"
+              :on-change="onBatchStructures"
+              :on-remove="onBatchStructures"
+            >
+              <p class="upload-zone__title">拖拽或点击上传已有结构，可多选</p>
+            </el-upload>
           </div>
         </section>
 
@@ -233,7 +358,7 @@ async function submit() {
         </div>
         <div class="info-card">
           <h3>批量</h3>
-          <p>多条 FASTA 拆成独立任务并行排队，完成后可导出汇总 CSV。</p>
+          <p>同一抗体的轻重链合成一条任务。结构文件按样本名匹配，序列不一致会在提交时被拒绝。</p>
         </div>
       </aside>
     </div>
@@ -410,6 +535,34 @@ async function submit() {
   color: var(--bio-blue, #2563eb);
   font-size: 0.8rem;
   cursor: pointer;
+}
+
+.upload-done {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.55rem;
+  font-size: 0.82rem;
+  word-break: break-all;
+}
+
+.upload-zone {
+  width: 100%;
+}
+
+.upload-zone__title {
+  margin: 0.35rem 0 0;
+  font-size: 0.88rem;
+}
+
+.sample-count {
+  margin-left: 0.5rem;
+  color: #0f766e;
+  font-size: 0.8rem;
+}
+
+.fasta-box {
+  margin-top: 0.65rem;
 }
 
 .choice-grid {

@@ -30,6 +30,11 @@ function fmt(v: unknown) {
   return String(v)
 }
 
+function structureSource(row: Job) {
+  const path = row.params_json?.structure_path
+  return typeof path === 'string' && path ? '已有结构' : 'Boltz2'
+}
+
 async function load() {
   const id = batchId.value
   try {
@@ -78,6 +83,9 @@ async function exportCsv() {
       </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">{{ statusLabel(row.status) }}</template>
+      </el-table-column>
+      <el-table-column label="结构来源" width="110">
+        <template #default="{ row }">{{ structureSource(row as Job) }}</template>
       </el-table-column>
       <el-table-column label="疏水斑" width="88">
         <template #default="{ row }">{{ fmt(summaryVal(row as Job, 'n_patches')) }}</template>

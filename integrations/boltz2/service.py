@@ -150,6 +150,10 @@ def fold_sequences(
             proc = run_boltz_predict(yaml_out, job_dir, **predict_kwargs)
         elapsed = time.time() - t0
 
+        transcript = "\n".join(filter(None, [getattr(proc, "stdout", None), getattr(proc, "stderr", None)])).strip()
+        if transcript:
+            (job_dir / "run.log").write_text(transcript + "\n", encoding="utf-8")
+
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout or "boltz predict failed").strip()
             (job_dir / "error.log").write_text(err, encoding="utf-8")

@@ -45,6 +45,7 @@ def test_run_boltz_predict_npu_builds_submit_command(tmp_path: Path, monkeypatch
     assert captured["env"]["MAX_PARALLEL_SAMPLES"] == "5"
     assert captured["env"]["USE_MSA_SERVER"] == "1"
     assert "ok-remote" in (proc.stdout or "")
+    assert "stdout" in (tmp_path / "run.log").read_text(encoding="utf-8")
 
 
 def test_dispatch_job_uses_fold_queue_when_npu_remote(monkeypatch):

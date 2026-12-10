@@ -27,6 +27,36 @@ def _md_job_out(job: Job) -> MdJobOut:
     return MdJobOut.model_validate(job)
 
 
+_ALLOWED_LOCAL_STRUCTURE_SUFFIXES = frozenset({".pdb", ".cif", ".mmcif", ".ent"})
+
+
+def _validate_local_structure_path(raw_path: str, user: User) -> Path:
+    """Block arbitrary server filesystem reads via body.structure_path."""
+    if not settings.allow_local_structure_path and not user.is_admin:
+        raise HTTPException(
+            403,
+            "请通过 parent_job_id 或 /api/md-jobs/upload 提交结构，不允许直接传入服务器本地路径",
+        )
+    try:
+        resolved = Path(raw_path).expanduser().resolve()
+    except OSError as exc:
+        raise HTTPException(400, "Invalid structure_path") from exc
+
+    if resolved.suffix.lower() not in _ALLOWED_LOCAL_STRUCTURE_SUFFIXES:
+        raise HTTPException(400, "structure_path must be a .pdb/.cif/.mmcif/.ent file")
+
+    allowed_roots = [
+        p.resolve()
+        for p in (settings.boltz2_out_root, settings.md_out_root, (Path(__file__).resolve().parents[3] / "run"))
+        if p.exists()
+    ]
+    if not any(resolved.is_relative_to(root) for root in allowed_roots):
+        raise HTTPException(403, "structure_path must reside inside platform output directories")
+    if not resolved.is_file():
+        raise HTTPException(400, "structure_path file not found")
+    return resolved
+
+
 @router.post("", response_model=MdJobOut, status_code=status.HTTP_201_CREATED)
 def create_md_job(
     body: MdJobCreate,
@@ -51,9 +81,7 @@ def create_md_job(
         chains_json = parent.chains_json or chains_json
         name = body.name.strip() if body.name and body.name.strip() else f"md_{parent.name or parent.id[:8]}"
     elif body.structure_path:
-        input_path = Path(body.structure_path)
-        if not input_path.is_file():
-            raise HTTPException(400, "structure_path file not found")
+        input_path = _validate_local_structure_path(body.structure_path, user)
         name = body.name.strip() if body.name and body.name.strip() else f"md_{input_path.stem}"
     else:
         raise HTTPException(400, "Provide parent_job_id or upload structure via /api/md-jobs/upload")

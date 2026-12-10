@@ -29,8 +29,14 @@ def fasta_from_seqs(seqs: dict[str, str]) -> str:
 
 
 def _check_user_queue_cap(db: Session, user_id: str, engine: str) -> None:
-    """Optional abuse guard; 0 = unlimited queued jobs."""
-    cap = settings.max_jobs_per_user_queued
+    """Optional abuse guard; 0 / unset global = unlimited. Per-user max_queued_jobs overrides."""
+    from app.core.models import User
+
+    user = db.get(User, user_id)
+    if user is not None and user.max_queued_jobs is not None:
+        cap = int(user.max_queued_jobs)
+    else:
+        cap = int(settings.max_jobs_per_user_queued)
     if cap <= 0:
         return
     pending = db.scalar(

@@ -72,6 +72,7 @@ const activeModule = computed(() => moduleIdFromPath(route.path))
 const isLanding = computed(() => route.name === 'home' || route.name === 'use-case')
 const onApp = computed(() => route.name === 'app')
 const onWorkflows = computed(() => route.name === 'workflows' || route.name === 'workflow-detail')
+const onAdmin = computed(() => String(route.path || '').startsWith('/admin'))
 const currentNav = computed(() => {
   if (onApp.value) return { label: '计算工具', hint: '浏览并启动各计算模块' }
   if (onWorkflows.value) {
@@ -79,6 +80,7 @@ const currentNav = computed(() => {
       ? { label: '流水线详情', hint: '查看步骤与统一输入' }
       : { label: '工作流', hint: '按场景选择可执行流水线' }
   }
+  if (onAdmin.value) return { label: '平台管理', hint: '系统监控、任务治理与用户配额' }
   return navItemById(activeModule.value)
 })
 const onFold = computed(() => activeModule.value === 'fold')
@@ -222,6 +224,12 @@ function formatShortTime(ts: string) {
 function crumbHint() {
   if (onApp.value) return '工具目录'
   if (onWorkflows.value) return route.name === 'workflow-detail' ? '流水线编排' : '工作流中心'
+  if (onAdmin.value) {
+    if (route.name === 'admin-jobs') return '全局任务'
+    if (route.name === 'admin-users') return '用户与配额'
+    if (route.name === 'admin-audit') return '审计日志'
+    return '系统总览'
+  }
   const name = String(route.name || '')
   if (name.endsWith('-new')) return '新建任务'
   if (name.endsWith('-tasks')) return '全部任务'
@@ -457,7 +465,7 @@ onMounted(() => {
           <div class="user-meta">
             <strong>{{ auth.user?.username || '用户' }}</strong>
             <button type="button" class="logout-link" @click="showPassword = true">修改密码</button>
-            <button v-if="auth.user?.is_admin" type="button" class="logout-link" @click="router.push({ name: 'admin-users' })">用户管理</button>
+            <button v-if="auth.user?.is_admin" type="button" class="logout-link" @click="router.push({ name: 'admin-overview' })">平台管理</button>
             <button type="button" class="logout-link" @click="onLogout">退出登录</button>
           </div>
           <button type="button" class="icon-btn" title="退出" @click="onLogout">
@@ -494,7 +502,7 @@ onMounted(() => {
             <span class="user-dot" />
             <span class="username">{{ auth.user?.username }}</span>
           </span>
-          <el-button v-if="auth.user?.is_admin" size="small" plain @click="router.push({ name: 'admin-users' })">用户管理</el-button>
+          <el-button v-if="auth.user?.is_admin" size="small" plain @click="router.push({ name: 'admin-overview' })">平台管理</el-button>
           <el-button size="small" plain @click="showPassword = true">修改密码</el-button>
           <el-button size="small" plain @click="onLogout">退出</el-button>
         </div>

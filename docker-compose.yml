@@ -19,8 +19,14 @@ services:
   redis:
     image: redis:7-alpine
     container_name: boltzfold-redis
+    # 数据放在仓库所在的数据盘（run/ 在 /data 上）。快照写失败时继续接受写入，
+    # 避免系统盘满了之后 Redis 拒绝一切写操作、Celery Worker 全部退出。
+    command: ["redis-server", "--stop-writes-on-bgsave-error", "no"]
     ports:
       - "6380:6379"
+    volumes:
+      - ./run/redis:/data
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s

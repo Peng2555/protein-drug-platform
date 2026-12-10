@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 
+from celery.signals import worker_init
 from sqlalchemy.orm import Session
 
 from app.common.job_paths import job_output_dir, write_job_info
+from app.core.config import ROOT
 from boltz_runner import fold_sequences as boltz_fold_sequences, parse_fasta_text
+from worker.fold_singleton import ensure_single_fold_worker
 from worker.task_runtime import (
     Job,
     JobStatus,
@@ -18,6 +23,74 @@ from worker.task_runtime import (
     settings,
     utcnow,
 )
+
+
+# 一张卡大约三分钟。240 次、每次约 30 秒，能盖住卡被占满的两小时，而不是把任务记成永久失败。
+NPU_BUSY_MAX_RETRIES = 240
+NPU_BUSY_RETRY_SECONDS = 30
+
+
+def npu_is_busy(error: str | None) -> bool:
+    """远程脚本抢不到 NPU 锁时退出码是 75。"""
+    text = error or ""
+    return "远程退出码: 75" in text or "NPU 都在忙" in text
+
+
+def fold_already_running(error: str | None) -> bool:
+    """同一条远程任务已经占着卡时退出码是 76，不能当成失败。"""
+    text = error or ""
+    return "远程退出码: 76" in text or "任务已在运行" in text
+
+
+def try_lock_fold_job(job_id: str) -> int | None:
+    """同一条折叠任务只允许一个 worker 真正去跑。锁随进程退出释放。"""
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in job_id)[:80] or "job"
+    path = ROOT / "logs" / "fold-jobs" / f"{safe}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    os.ftruncate(fd, 0)
+    os.write(fd, f"{os.getpid()}\n".encode())
+    return fd
+
+
+def release_fold_job_lock(fd: int | None) -> None:
+    if fd is None:
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+@worker_init.connect
+def _lock_fold_worker_on_startup(sender=None, **kwargs) -> None:
+    ensure_single_fold_worker(sender=sender)
+
+
+def _append_fold_error(job: Job, message: str) -> None:
+    """把失败记到 logs/fold-errors.log，不依赖 Celery 那份总日志还在不在。"""
+    import fcntl
+    from datetime import datetime, timezone
+
+    path = ROOT / "logs" / "fold-errors.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    text = (message or "").strip() or "unknown error"
+    block = (
+        f"{stamp} job={job.id} name={job.name or ''} batch={job.batch_id or ''} "
+        f"engine={job.engine}\n{text}\n---\n"
+    )
+    with path.open("a", encoding="utf-8") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            handle.write(block)
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def _needs_pdockq(job: Job) -> bool:
@@ -111,8 +184,12 @@ def _run_structure_fold(job: Job, seqs: dict[str, str], work_dir: Path):
 
 @celery_app.task(bind=True, name="worker.tasks.run_fold_job", max_retries=5)
 def run_fold_job(self, job_id: str) -> dict:
-    db: Session = SessionLocal()
+    lock_fd = try_lock_fold_job(job_id)
+    if lock_fd is None:
+        return {"job_id": job_id, "status": "already_running"}
+    db: Session | None = None
     try:
+        db = SessionLocal()
         job = db.get(Job, job_id)
         if not job:
             if self.request.retries < self.max_retries:
@@ -195,9 +272,34 @@ def run_fold_job(self, job_id: str) -> dict:
                         job.error_message = f"DockQ failed: {dq['error'][:500]}"
                 except Exception as exc:
                     job.error_message = f"DockQ failed: {exc}"[:800]
+        elif npu_is_busy(result.error) and self.request.retries < NPU_BUSY_MAX_RETRIES:
+            job.status = JobStatus.queued.value
+            job.error_message = "NPU 正忙，稍后重试"
+            job.finished_at = None
+            db.commit()
+            write_job_info(
+                work_dir,
+                job_id=job.id,
+                name=job.name,
+                username=user.username if user else None,
+                status=job.status,
+                chains_json=job.chains_json,
+                engine=job.engine,
+                created_at=job.created_at,
+                started_at=job.started_at,
+                error_message=job.error_message,
+            )
+            raise self.retry(
+                countdown=NPU_BUSY_RETRY_SECONDS + (self.request.retries % 8) * 3,
+                max_retries=NPU_BUSY_MAX_RETRIES,
+                exc=RuntimeError("NPU busy"),
+            )
+        elif fold_already_running(result.error):
+            return {"job_id": job_id, "status": "already_running"}
         else:
             job.status = JobStatus.failed.value
             job.error_message = (result.error or "unknown error")[:8000]
+            _append_fold_error(job, job.error_message or "")
 
         if not db.get(Job, job_id):
             return {"job_id": job_id, "status": "deleted"}
@@ -242,11 +344,14 @@ def run_fold_job(self, job_id: str) -> dict:
 
         if isinstance(exc, (Retry, Ignore)):
             raise
-        if job := db.get(Job, job_id):
+        if db is not None and (job := db.get(Job, job_id)):
             job.status = JobStatus.failed.value
             job.error_message = str(exc)[:8000]
             job.finished_at = utcnow()
+            _append_fold_error(job, job.error_message or "")
             db.commit()
         raise
     finally:
-        db.close()
+        release_fold_job_lock(lock_fd)
+        if db is not None:
+            db.close()

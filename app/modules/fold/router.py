@@ -267,10 +267,10 @@ def get_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(get
 
 @router.post("/{job_id}/cancel", response_model=JobOut)
 def cancel_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    from app.core.job_control import cancel_job as cancel_job_record
+
     job = owned_fold_job(user, db.get(Job, job_id))
-    if job.status not in (JobStatus.queued.value, JobStatus.running.value):
-        raise HTTPException(409, f"Cannot cancel job in status {job.status}")
-    job.status = JobStatus.cancelled.value
+    cancel_job_record(db, job)
     db.commit()
     db.refresh(job)
     return JobOut.model_validate(job)

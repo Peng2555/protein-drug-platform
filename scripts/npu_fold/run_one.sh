@@ -71,6 +71,15 @@ release_lock() {
 }
 trap release_lock EXIT
 
+# 同一任务只许占一张卡。重复投递过来时直接退出，不要再去抢下一张 NPU。
+# flock 会在进程退出（包括被杀掉）时放开，不会把任务永久锁死。
+JOB_LOCK="${LOCK_ROOT}/job_${JOB_ID}.lock"
+exec 9>"${JOB_LOCK}"
+if ! flock -n 9; then
+  echo "任务已在运行: ${JOB_ID}" >&2
+  exit 76
+fi
+
 acquire_device() {
   local want="$1"
   local d
