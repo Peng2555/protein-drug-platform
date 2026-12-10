@@ -42,11 +42,14 @@ class Settings(BaseSettings):
     max_total_sequence_length: int = 4000
     # 0 = no cap on queued jobs; workers keep pulling until queue empty
     max_jobs_per_user_queued: int = 0
+    max_batch_jobs_per_user_queued: int = 0
     max_jobs_per_user_running: int = 0  # legacy alias; 0 = do not block submit
     max_vhh_panel_size: int = 5000
     celery_gpu_count: int = 4
     celery_gpu_queue: str = "gpu"  # MD 等仍走本机 NVIDIA
+    celery_gpu_batch_queue: str = "gpu_batch"
     celery_fold_queue: str = "fold"
+    celery_fold_batch_queue: str = "fold_batch"
     celery_fold_concurrency: int = 8
     # Redis 未确认消息默认 1 小时后会重新投递。结构预测经常超过 1 小时，
     # 不调长的话同一条任务会每小时再占一张 NPU。worker 真退出时仍靠

@@ -88,6 +88,9 @@ def create_and_queue_rosetta_eval_job(
         raise HTTPException(400, "至少需要 WT + 1 个突变体才能计算 ΔΔG")
     if len(variants) > 100:
         raise HTTPException(400, "单次最多评价 100 个结构（含 WT）")
+    from app.core.quota import enforce_user_job_quota
+
+    enforce_user_job_quota(db, user_id, incoming=1, is_batch=False)
     try:
         import sys
 

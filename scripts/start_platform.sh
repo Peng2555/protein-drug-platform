@@ -33,6 +33,9 @@ fi
 
 CELERY_GPU_COUNT="${CELERY_GPU_COUNT:-4}"
 CELERY_GPU_QUEUE="${CELERY_GPU_QUEUE:-gpu}"
+CELERY_GPU_BATCH_QUEUE="${CELERY_GPU_BATCH_QUEUE:-gpu_batch}"
+CELERY_FOLD_QUEUE="${CELERY_FOLD_QUEUE:-fold}"
+CELERY_FOLD_BATCH_QUEUE="${CELERY_FOLD_BATCH_QUEUE:-fold_batch}"
 API_WORKERS="${API_WORKERS:-4}"
 
 if [[ ! -f "$ROOT/frontend/dist/index.html" ]]; then
@@ -73,14 +76,14 @@ start_gpu_workers() {
     rm -f "$pid_file"
   done
 
-  echo "=== Start GPU workers (queue=${CELERY_GPU_QUEUE}, MD/ESMFold, count=${CELERY_GPU_COUNT}) ==="
+  echo "=== Start GPU workers (queues=${CELERY_GPU_QUEUE},${CELERY_GPU_BATCH_QUEUE}, MD/ESMFold, count=${CELERY_GPU_COUNT}) ==="
   for (( gpu=0; gpu<CELERY_GPU_COUNT; gpu++ )); do
     pid_file="$PID_DIR/celery-gpu${gpu}.pid"
     if [[ -f "$pid_file" ]] && pid_is_worker "$(cat "$pid_file")"; then
       echo "  GPU $gpu: already running (PID $(cat "$pid_file"))"
       continue
     fi
-    CUDA_VISIBLE_DEVICES="$gpu" nohup "$PY" -c "import app.main; from app.core.celery import celery_app; celery_app.worker_main(['worker','--loglevel=info','--concurrency=1','-Q','${CELERY_GPU_QUEUE}','-n','gpu${gpu}@%h'])" \
+    CUDA_VISIBLE_DEVICES="$gpu" nohup "$PY" -c "import app.main; from app.core.celery import celery_app; celery_app.worker_main(['worker','--loglevel=info','--concurrency=1','-Q','${CELERY_GPU_QUEUE},${CELERY_GPU_BATCH_QUEUE}','-n','gpu${gpu}@%h'])" \
       >> "$LOG_DIR/celery-gpu${gpu}.log" 2>&1 &
     echo $! > "$pid_file"
     echo "  GPU $gpu: started PID $(cat "$pid_file")"
@@ -95,6 +98,7 @@ start_fold_workers() {
     return
   fi
   local queue="${CELERY_FOLD_QUEUE:-fold}"
+  local batch_queue="${CELERY_FOLD_BATCH_QUEUE:-fold_batch}"
   local conc="${CELERY_FOLD_CONCURRENCY:-8}"
   local pid_file="$PID_DIR/celery-fold.pid"
   local lock_file="$PID_DIR/celery-fold.lock"
@@ -110,8 +114,8 @@ start_fold_workers() {
     echo "Fold worker already running (lock ${lock_file})"
     return
   fi
-  echo "=== Start fold workers (queue=${queue}, NPU remote, concurrency=${conc}) ==="
-  CUDA_VISIBLE_DEVICES="" nohup "$PY" -c "import app.main; from app.core.celery import celery_app; celery_app.worker_main(['worker','--loglevel=info','--concurrency=${conc}','-Q','${queue}','-n','fold@%h'])" \
+  echo "=== Start fold workers (queues=${queue},${batch_queue}, NPU remote, concurrency=${conc}) ==="
+  CUDA_VISIBLE_DEVICES="" nohup "$PY" -c "import app.main; from app.core.celery import celery_app; celery_app.worker_main(['worker','--loglevel=info','--concurrency=${conc}','-Q','${queue},${batch_queue}','-n','fold@%h'])" \
     >> "$LOG_DIR/celery-fold.log" 2>&1 &
   echo $! > "$pid_file"
   echo "  Fold: started PID $(cat "$pid_file")"

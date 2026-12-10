@@ -64,6 +64,9 @@ def create_and_queue_developability_job(
     total_length = sum(chains_json.values())
     if total_length > settings.max_total_sequence_length:
         raise HTTPException(400, f"序列总长 {total_length} 超过上限")
+    from app.core.quota import enforce_user_job_quota
+
+    enforce_user_job_quota(db, user_id, incoming=1, is_batch=False)
 
     stored = fasta_from_seqs(seqs)
     parent: Job | None = None

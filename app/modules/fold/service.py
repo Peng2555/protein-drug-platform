@@ -29,27 +29,10 @@ def fasta_from_seqs(seqs: dict[str, str]) -> str:
 
 
 def _check_user_queue_cap(db: Session, user_id: str, engine: str) -> None:
-    """Optional abuse guard; 0 / unset global = unlimited. Per-user max_queued_jobs overrides."""
-    from app.core.models import User
+    """Backward-compatible wrapper delegating to cross-engine quota enforcement."""
+    from app.core.quota import enforce_user_job_quota
 
-    user = db.get(User, user_id)
-    if user is not None and user.max_queued_jobs is not None:
-        cap = int(user.max_queued_jobs)
-    else:
-        cap = int(settings.max_jobs_per_user_queued)
-    if cap <= 0:
-        return
-    pending = db.scalar(
-        select(func.count())
-        .select_from(Job)
-        .where(
-            Job.user_id == user_id,
-            Job.engine == engine,
-            Job.status.in_([JobStatus.queued.value, JobStatus.running.value]),
-        )
-    )
-    if pending and pending >= cap:
-        raise HTTPException(429, f"Max {cap} pending jobs per user (queued + running)")
+    enforce_user_job_quota(db, user_id, incoming=1, is_batch=False)
 
 
 def _esmfold_job_params(custom: dict | None = None) -> dict:
@@ -94,11 +77,14 @@ def _boltz_job_params(custom: dict | None = None, *, use_msa_server: bool = True
 
 
 def dispatch_job(db: Session, job: Job) -> None:
-    """Boltz2 在开启远程 NPU 时进 fold 队列；ESMFold / 本机折叠仍走 GPU。"""
+    """Boltz2 在开启远程 NPU 时进 fold(_batch) 队列；ESMFold / 本机折叠走 gpu(_batch)。"""
+    from app.core.queue import dispatch_with_lane
+
+    is_batch = bool(job.batch_id)
     if job.engine != "esmfold2" and settings.boltz_npu_remote:
-        async_result = dispatch_to_fold(run_fold_job, job.id)
+        async_result = dispatch_with_lane(dispatch_to_fold, run_fold_job, job.id, batch=is_batch)
     else:
-        async_result = dispatch_to_gpu(run_fold_job, job.id)
+        async_result = dispatch_with_lane(dispatch_to_gpu, run_fold_job, job.id, batch=is_batch)
     job.celery_task_id = async_result.id
 
 

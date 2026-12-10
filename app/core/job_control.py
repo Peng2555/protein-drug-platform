@@ -91,14 +91,15 @@ def _import_task(task_name: str):
 
 
 def dispatch_by_engine(job: Job) -> AsyncResult:
-    """Send (or re-send) a job to the correct Celery queue based on engine."""
+    """Send (or re-send) a job to the correct Celery queue (fast vs batch lane) based on engine."""
     engine = job.engine
+    is_batch = bool(job.batch_id)
     if engine in FOLD_ENGINES:
         from worker.tasks import run_fold_job
 
         if engine != "esmfold2" and settings.boltz_npu_remote:
-            return dispatch_to_fold(run_fold_job, job.id)
-        return dispatch_to_gpu(run_fold_job, job.id)
+            return dispatch_to_fold(run_fold_job, job.id, batch=is_batch)
+        return dispatch_to_gpu(run_fold_job, job.id, batch=is_batch)
 
     if engine == TM_DISULFIDE_ENGINE:
         from worker.tasks import run_tm_disulfide_job
@@ -107,13 +108,13 @@ def dispatch_by_engine(job: Job) -> AsyncResult:
 
     if engine in (HYDRO_REDESIGN_ENGINE, CIC_PROFILE_ENGINE):
         task = _import_task(ENGINE_TASK_NAME[engine])
-        return dispatch_fold_compute(task, job.id)
+        return dispatch_fold_compute(task, job.id, batch=is_batch)
 
     task_name = ENGINE_TASK_NAME.get(engine)
     if not task_name:
         raise HTTPException(400, f"不支持的引擎: {engine}")
     task = _import_task(task_name)
-    return dispatch_to_gpu(task, job.id)
+    return dispatch_to_gpu(task, job.id, batch=is_batch)
 
 
 def revoke_celery_task(task_id: str | None, *, terminate: bool = True) -> bool:

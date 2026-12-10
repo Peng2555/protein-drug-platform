@@ -26,6 +26,9 @@ def create_and_queue_ras_job(
     system: str = "rmc6291",
     candidate_path: Path | None = None,
 ) -> Job:
+    from app.core.quota import enforce_user_job_quota
+
+    enforce_user_job_quota(db, user_id, incoming=1, is_batch=False)
     params = {
         "project": project,
         "stage": stage,

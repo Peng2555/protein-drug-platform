@@ -46,6 +46,9 @@ def create_and_queue_cic_profile_job(
         raise HTTPException(400, "pH 无效") from exc
     if ph < 4.0 or ph > 10.0:
         raise HTTPException(400, "第一版 pH 仅支持 4–10")
+    from app.core.quota import enforce_user_job_quota
+
+    enforce_user_job_quota(db, user_id, incoming=1, is_batch=False)
 
     slug = sanitize_label(name or "cic", max_len=32)
     settings.cic_profile_out_root.mkdir(parents=True, exist_ok=True)

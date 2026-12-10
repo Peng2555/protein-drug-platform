@@ -122,6 +122,10 @@ def create_vhh_panel(body: VhhPanelCreate, db: Session = Depends(get_db), user: 
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    from app.core.quota import enforce_user_job_quota
+
+    enforce_user_job_quota(db, user.id, incoming=len(job_specs), is_batch=True)
+
     boltz_dump = body.boltz_params.model_dump() if body.engine == "boltz2" and body.boltz_params else None
     if body.engine == "boltz2":
         if boltz_dump is None:
@@ -205,6 +209,10 @@ def create_antibody_only(body: AntibodyOnlyCreate, db: Session = Depends(get_db)
             validate_boltz_chain_ids(sample)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+
+    from app.core.quota import enforce_user_job_quota
+
+    enforce_user_job_quota(db, user.id, incoming=len(job_specs), is_batch=True)
 
     boltz_dump = body.boltz_params.model_dump() if body.engine == "boltz2" and body.boltz_params else None
     if body.engine == "boltz2":

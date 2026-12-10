@@ -67,6 +67,9 @@ def create_and_queue_design_job(
 
     if not structure_src or not Path(structure_src).is_file():
         raise HTTPException(400, "请上传结构文件或选择已完成的折叠任务")
+    from app.core.quota import enforce_user_job_quota
+
+    enforce_user_job_quota(db, user_id, incoming=1, is_batch=False)
 
     chains_json = dict(parent.chains_json) if parent and parent.chains_json else {"X": 0}
     total_length = int(parent.total_length) if parent and parent.total_length else 0

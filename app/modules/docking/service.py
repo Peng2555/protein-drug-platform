@@ -60,6 +60,9 @@ async def create_and_queue_docking_job(
     params: dict,
     ligand_file: UploadFile | None = None,
 ) -> Job:
+    from app.core.quota import enforce_user_job_quota
+
+    enforce_user_job_quota(db, user_id, incoming=1, is_batch=False)
     smiles = (ligand_smiles or "").strip()
     job = Job(
         user_id=user_id,

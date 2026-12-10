@@ -64,11 +64,13 @@ def close_redis_client() -> None:
 
 
 def get_queue_depths(client=None) -> tuple[dict[str, int], int]:
-    """Return per-queue lengths and combined queue depth."""
+    """Return per-queue lengths (fast + batch lanes) and combined queue depth."""
     r = client or get_redis_client()
     queues = {
         settings.celery_gpu_queue: int(r.llen(settings.celery_gpu_queue) or 0),
+        settings.celery_gpu_batch_queue: int(r.llen(settings.celery_gpu_batch_queue) or 0),
         settings.celery_fold_queue: int(r.llen(settings.celery_fold_queue) or 0),
+        settings.celery_fold_batch_queue: int(r.llen(settings.celery_fold_batch_queue) or 0),
         settings.celery_cpu_queue: int(r.llen(settings.celery_cpu_queue) or 0),
     }
     total = sum(queues.values())

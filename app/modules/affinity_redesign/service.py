@@ -111,6 +111,9 @@ def create_and_queue_affinity_redesign_job(
     fasta_text = fasta_text.strip()
     if len(fasta_text) < 20:
         raise HTTPException(400, "请提供有效的 FASTA 序列")
+    from app.core.quota import enforce_user_job_quota
+
+    enforce_user_job_quota(db, user_id, incoming=1, is_batch=False)
     chains_json = _parse_fasta_chains(fasta_text)
 
     slug = sanitize_label(name or "antibody", max_len=32)

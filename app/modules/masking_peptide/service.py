@@ -147,6 +147,9 @@ def create_and_queue_masking_peptide_job(
     mpnn_script = settings.masking_peptide_project_root / "scripts" / "run_mpnn_relax_round.py"
     if not mpnn_script.is_file():
         raise HTTPException(503, f"缺少 MPNN 脚本: {mpnn_script}")
+    from app.core.quota import enforce_user_job_quota
+
+    enforce_user_job_quota(db, user_id, incoming=1, is_batch=False)
 
     campaign_dir = _bootstrap_campaign(name=name, antibody_pdb=antibody_pdb, params=params)
     if extracted_tmp and extracted_tmp.is_file():

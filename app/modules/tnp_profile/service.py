@@ -55,6 +55,10 @@ def create_and_queue_tnp_profile_job(
     if not fasta_text.startswith(">"):
         fasta_text = ">H\n" + re.sub(r"\s+", "", fasta_text) + "\n"
     chains_json = parse_fasta_chains(fasta_text)
+    if batch_id is None:
+        from app.core.quota import enforce_user_job_quota
+
+        enforce_user_job_quota(db, user_id, incoming=1, is_batch=False)
 
     slug = sanitize_label(name or "tnp", max_len=32)
     settings.tnp_profile_out_root.mkdir(parents=True, exist_ok=True)
@@ -94,8 +98,12 @@ def create_and_queue_tnp_profile_job(
 
 
 def dispatch_tnp_profile_jobs(jobs: list[Job]) -> None:
+    from app.core.queue import dispatch_with_lane
+
     for job in jobs:
-        async_result = dispatch_to_gpu(run_tnp_profile_job, job.id)
+        async_result = dispatch_with_lane(
+            dispatch_to_gpu, run_tnp_profile_job, job.id, batch=bool(job.batch_id)
+        )
         job.celery_task_id = async_result.id
 
 
@@ -110,6 +118,9 @@ def create_and_queue_tnp_profile_batch(
     cap = int(settings.tnp_profile_max_batch)
     if len(records) > cap:
         raise HTTPException(400, f"批量最多 {cap} 条 VHH，当前 {len(records)} 条")
+    from app.core.quota import enforce_user_job_quota
+
+    enforce_user_job_quota(db, user_id, incoming=len(records), is_batch=True)
     batch_name = (name or "").strip() or f"VHH画像_{len(records)}条"
     batch = Batch(
         user_id=user_id,

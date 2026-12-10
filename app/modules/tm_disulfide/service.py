@@ -91,6 +91,9 @@ def create_and_queue_tm_disulfide_job(
             fasta_text = fasta_file.read_text(encoding="utf-8").strip()
     if not fasta_text.startswith(">"):
         raise HTTPException(400, "源作业缺少 FASTA")
+    from app.core.quota import enforce_user_job_quota
+
+    enforce_user_job_quota(db, user_id, incoming=1, is_batch=False)
 
     slug = sanitize_label(name or "tm_disulfide", max_len=32)
     settings.tm_disulfide_out_root.mkdir(parents=True, exist_ok=True)
