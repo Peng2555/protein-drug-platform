@@ -6,10 +6,29 @@ services:
       POSTGRES_USER: boltz
       POSTGRES_PASSWORD: boltz
       POSTGRES_DB: boltzfold
+    # 面向 100 人并发与多进程 API 的连接数与内存参数调优
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=300"
+      - "-c"
+      - "shared_buffers=2GB"
+      - "-c"
+      - "effective_cache_size=8GB"
+      - "-c"
+      - "work_mem=32MB"
+      - "-c"
+      - "maintenance_work_mem=256MB"
+      - "-c"
+      - "random_page_cost=1.1"
+      - "-c"
+      - "checkpoint_completion_target=0.9"
+    shm_size: 256m
     ports:
       - "5433:5432"
     volumes:
       - boltzfold_pg:/var/lib/postgresql/data
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U boltz -d boltzfold"]
       interval: 5s

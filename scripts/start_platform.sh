@@ -33,6 +33,7 @@ fi
 
 CELERY_GPU_COUNT="${CELERY_GPU_COUNT:-4}"
 CELERY_GPU_QUEUE="${CELERY_GPU_QUEUE:-gpu}"
+API_WORKERS="${API_WORKERS:-4}"
 
 if [[ ! -f "$ROOT/frontend/dist/index.html" ]]; then
   echo "WARNING: frontend/dist 不存在，Web 将回退到旧版 web/ 或空白页。"
@@ -140,11 +141,16 @@ start_api() {
     pkill -f "uvicorn app.main:app" || true
     sleep 1
   fi
-  nohup "$PY" -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT" \
+  nohup "$PY" -m uvicorn app.main:app \
+    --host 0.0.0.0 \
+    --port "$PORT" \
+    --workers "$API_WORKERS" \
+    --proxy-headers \
+    --forwarded-allow-ips="*" \
     >> "$LOG_DIR/api.log" 2>&1 &
   echo $! > "$PID_DIR/api.pid"
-  sleep 1
-  echo "API started PID $(cat "$PID_DIR/api.pid")"
+  sleep 2
+  echo "API started PID $(cat "$PID_DIR/api.pid") (workers=${API_WORKERS})"
 }
 
 start_gpu_workers
@@ -163,6 +169,7 @@ echo "  本机:     http://127.0.0.1:${PORT}/"
 echo "  访问地址: bash scripts/show_access_urls.sh"
 echo "  防火墙:   bash scripts/open_firewall_port.sh"
 echo "  用户管理: bash scripts/manage_users.sh list --pending  # 审批待开通账号"
+echo "  API:      ${API_WORKERS} 进程 · 端口 ${PORT}"
 echo "  GPU:      ${CELERY_GPU_COUNT} Worker · 队列 ${CELERY_GPU_QUEUE}（MD 等）"
 echo "  折叠:     远程 NPU（BOLTZ_NPU_REMOTE=${BOLTZ_NPU_REMOTE:-false}）· 队列 ${CELERY_FOLD_QUEUE:-fold}"
 echo "  CPU:      队列 ${CELERY_CPU_QUEUE:-cpu} · 并发 ${CELERY_CPU_CONCURRENCY:-2}（额外二硫键）"

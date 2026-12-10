@@ -285,22 +285,16 @@ def download_file(
 ):
     job = _job_or_404(db, user.id, job_id)
     if filename == "structures.zip":
+        from app.common.zip_stream import build_temp_zip_response
+
         struct_dir = _ensure_structures_dir(job)
         pdbs = sorted(struct_dir.glob("*.pdb"))
         cifs = sorted(struct_dir.glob("*.cif"))
-        if not pdbs and not cifs:
-            raise HTTPException(404, "structures/ 为空（尚无 Boltz2 预测结构）")
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            for pdb in pdbs:
-                zf.write(pdb, pdb.name)
-            for cif in cifs:
-                zf.write(cif, cif.name)
-        buf.seek(0)
-        return StreamingResponse(
-            buf,
-            media_type="application/zip",
-            headers={"Content-Disposition": 'attachment; filename="structures.zip"'},
+        entries = [(p, p.name) for p in (*pdbs, *cifs)]
+        return build_temp_zip_response(
+            entries,
+            filename="structures.zip",
+            empty_detail="structures/ 为空（尚无 Boltz2 预测结构）",
         )
     if filename == "mutation_sites.csv":
         if not job.work_dir:

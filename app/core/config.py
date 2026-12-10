@@ -125,6 +125,7 @@ class Settings(BaseSettings):
 
     api_host: str = "0.0.0.0"
     api_port: int = 8765
+    api_workers: int = 4
 
     # Platform observability, database pool, and security controls
     log_level: str = "INFO"
@@ -134,8 +135,8 @@ class Settings(BaseSettings):
 
     cors_allow_origins: str = ""  # comma-separated whitelist; empty = regex-matched http(s) LAN origins
 
-    db_pool_size: int = 10
-    db_max_overflow: int = 20
+    db_pool_size: int = 8
+    db_max_overflow: int = 12
     db_pool_recycle: int = 1800
     db_pool_timeout: int = 30
 

@@ -373,24 +373,25 @@ def download_structures_zip(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    from app.common.zip_stream import build_temp_zip_response
+
     job = readable_fold_job(user, db.get(Job, job_id))
     if job.status != JobStatus.done.value:
         raise HTTPException(409, f"Job status: {job.status}")
     samples = list_fold_samples(job)
     if not samples:
         raise HTTPException(404, "No structure samples found")
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for row in samples:
-            src = Path(row["cif"])
-            if not src.is_file():
-                continue
-            tag = "_best" if row.get("is_selected") else ""
-            zf.write(src, arcname=f"model_{row['index']}{tag}.cif")
-    buf.seek(0)
+
+    entries = [
+        (
+            Path(row["cif"]),
+            f"model_{row['index']}{'_best' if row.get('is_selected') else ''}.cif",
+        )
+        for row in samples
+    ]
     filename = f"{job.name or job.id}_samples.zip"
-    return Response(
-        content=buf.getvalue(),
-        media_type="application/zip",
-        headers={"Content-Disposition": attachment_content_disposition(filename)},
+    return build_temp_zip_response(
+        entries,
+        filename=filename,
+        empty_detail="No structure samples found",
     )

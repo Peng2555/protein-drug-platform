@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import fcntl
+import os
 from pathlib import Path
 
 from alembic import command
@@ -13,17 +15,33 @@ from app.core.config import settings
 
 
 def run_migrations() -> None:
-    """升级数据库，同时兼容接入 Alembic 之前的旧数据库。"""
-    initial_tables = set(inspect(engine).get_table_names())
-    if {"users", "jobs"}.issubset(initial_tables):
-        _run_legacy_column_migrations()
-
+    """升级数据库，同时兼容接入 Alembic 之前的旧数据库；多进程启动时使用文件锁串行化。"""
     root = Path(__file__).resolve().parents[2]
-    alembic_config = Config(str(root / "alembic.ini"))
-    command.upgrade(alembic_config, "head")
+    lock_path = root / "logs" / "db-migrate.lock"
+    lock_fd: int | None = None
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    except OSError:
+        lock_fd = None
 
-    # 极旧数据库可能缺少历史列；保留这一段兼容补丁，确认全部环境升级后再移除。
-    _run_legacy_column_migrations()
+    try:
+        initial_tables = set(inspect(engine).get_table_names())
+        if {"users", "jobs"}.issubset(initial_tables):
+            _run_legacy_column_migrations()
+
+        alembic_config = Config(str(root / "alembic.ini"))
+        command.upgrade(alembic_config, "head")
+
+        # 极旧数据库可能缺少历史列；保留这一段兼容补丁，确认全部环境升级后再移除。
+        _run_legacy_column_migrations()
+    finally:
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(lock_fd)
 
 
 def _run_legacy_column_migrations() -> None:

@@ -15,7 +15,13 @@ CELERY_GPU_COUNT="${CELERY_GPU_COUNT:-4}"
 
 echo "=== BoltzFold status ==="
 if [[ -f "$PID_DIR/api.pid" ]] && kill -0 "$(cat "$PID_DIR/api.pid")" 2>/dev/null; then
-  echo "API:    running (PID $(cat "$PID_DIR/api.pid"))"
+  api_pid="$(cat "$PID_DIR/api.pid")"
+  api_children="$({ pgrep -P "$api_pid" 2>/dev/null || true; } | wc -l | tr -d ' ')"
+  if [[ "${api_children:-0}" -gt 0 ]]; then
+    echo "API:    running (PID ${api_pid}, workers=${api_children})"
+  else
+    echo "API:    running (PID ${api_pid}, workers=1)"
+  fi
 else
   echo "API:    stopped"
 fi

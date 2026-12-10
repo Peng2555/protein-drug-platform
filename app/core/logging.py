@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
+import os
 import sys
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -16,6 +18,43 @@ from app.core.config import ROOT, settings
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="-")
 
 _CONFIGURED_SERVICES: set[str] = set()
+
+
+class ProcessSafeRotatingFileHandler(RotatingFileHandler):
+    """RotatingFileHandler guarded by an advisory file lock for multi-worker uvicorn."""
+
+    def __init__(self, filename: str, **kwargs) -> None:
+        super().__init__(filename, **kwargs)
+        self._lock_path = f"{filename}.lock"
+
+    def emit(self, record: logging.LogRecord) -> None:
+        lock_fd: int | None = None
+        try:
+            lock_fd = os.open(self._lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            # Re-check actual file size in case another worker just rotated it
+            if self.stream is not None:
+                try:
+                    cur_inode = os.fstat(self.stream.fileno()).st_ino
+                    disk_stat = os.stat(self.baseFilename)
+                    if cur_inode != disk_stat.st_ino:
+                        self.stream.close()
+                        self.stream = self._open()
+                except OSError:
+                    try:
+                        self.stream.close()
+                    except OSError:
+                        pass
+                    self.stream = self._open()
+            super().emit(record)
+        except OSError:
+            self.handleError(record)
+        finally:
+            if lock_fd is not None:
+                try:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(lock_fd)
 
 
 class RequestIdFilter(logging.Filter):
@@ -85,7 +124,7 @@ def configure_logging(
             target.parent.mkdir(parents=True, exist_ok=True)
             marker = f"file:{target.resolve()}"
             if not any(getattr(h, "_boltzfold_marker", None) == marker for h in root_logger.handlers):
-                file_handler = RotatingFileHandler(
+                file_handler = ProcessSafeRotatingFileHandler(
                     str(target),
                     maxBytes=max(1024 * 1024, int(settings.log_max_bytes)),
                     backupCount=max(1, int(settings.log_backup_count)),

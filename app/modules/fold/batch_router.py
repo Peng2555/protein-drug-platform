@@ -357,6 +357,8 @@ def download_batch_structures(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    from app.common.zip_stream import build_temp_zip_response
+
     batch = readable_fold_batch(user, db.get(Batch, batch_id))
 
     jobs = db.scalars(
@@ -365,27 +367,22 @@ def download_batch_structures(
         .order_by(Job.created_at)
     ).all()
 
-    buf = io.BytesIO()
-    used: set[str] = set()
-    packed = 0
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    def _iter_entries():
+        used: set[str] = set()
         for job in jobs:
             folder = _zip_seq_dir(job.heavy_chain_id or job.name or job.id, used, job.id)
             samples = list_fold_samples(job)
             for row in samples:
                 src = Path(row["cif"])
-                if not src.is_file():
-                    continue
                 tag = "_best" if row.get("is_selected") else ""
-                zf.write(src, arcname=f"{folder}/model_{row['index']}{tag}.cif")
-                packed += 1
-    if packed == 0:
-        raise HTTPException(404, "批次中还没有可下载的结构（需至少一条已完成）")
+                yield src, f"{folder}/model_{row['index']}{tag}.cif"
 
-    buf.seek(0)
     safe = re.sub(r"[^\w.\-]+", "_", batch.name)[:80] or "batch"
-    headers = {"Content-Disposition": f'attachment; filename="{safe}_structures.zip"'}
-    return Response(content=buf.getvalue(), media_type="application/zip", headers=headers)
+    return build_temp_zip_response(
+        _iter_entries(),
+        filename=f"{safe}_structures.zip",
+        empty_detail="批次中还没有可下载的结构（需至少一条已完成）",
+    )
 
 
 @router.get("/{batch_id}/jobs", response_model=BatchJobsListOut)

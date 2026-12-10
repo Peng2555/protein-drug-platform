@@ -174,23 +174,19 @@ def download_file(
 ):
     job = _job_or_404(db, user.id, job_id)
     if filename == "structures.zip":
+        from app.common.zip_stream import build_temp_zip_response
+
         struct_dir = _exports_dir(job) / "structures"
         if not struct_dir.is_dir():
             rounds = int((job.params_json or {}).get("mpnn_rounds") or 4)
             struct_dir = Path(job.work_dir or "") / "05_mpnn" / f"round{rounds}" / "merged"
         if not struct_dir.is_dir():
             raise HTTPException(404, "structures/ 不存在")
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            for pdb in sorted(struct_dir.glob("*.pdb")):
-                zf.write(pdb, pdb.name)
-        if not buf.tell():
-            raise HTTPException(404, "structures/ 为空")
-        buf.seek(0)
-        return StreamingResponse(
-            buf,
-            media_type="application/zip",
-            headers={"Content-Disposition": 'attachment; filename="structures.zip"'},
+        entries = [(pdb, pdb.name) for pdb in sorted(struct_dir.glob("*.pdb"))]
+        return build_temp_zip_response(
+            entries,
+            filename="structures.zip",
+            empty_detail="structures/ 为空",
         )
     if Path(filename).name != filename or ".." in filename:
         raise HTTPException(400, "Invalid filename")
